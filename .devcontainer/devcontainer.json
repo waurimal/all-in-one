@@ -1,7 +1,7 @@
 {
   "name": "All-in-One Teacher Studio (Next.js + Firebase + Gemini)",
   "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
-  "postCreateCommand": "npm ci && mkdir -p public && cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs",
+  "postCreateCommand": "npm install && mkdir -p public && cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs",
   "forwardPorts": [3000],
   "portsAttributes": {
     "3000": {

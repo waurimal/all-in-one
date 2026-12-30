@@ -1,15 +1,24 @@
-# Firebase App Hosting configuration (Seoul / Next.js SSR)
+# Firebase App Hosting configuration (Next.js SSR)
+# PDF 분할·마스킹은 교사 브라우저 로컬에서 처리되므로 512MiB + minInstances 0(유휴 시 0원)으로 최적화했습니다.
 runConfig:
-  minInstances: 0
-  maxInstances: 10
-  concurrency: 80
   cpu: 1
-  memoryMiB: 1024
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 5
+  concurrency: 80
 
 env:
-  - variable: GEMINI_API_KEY
-    secret: GEMINI_API_KEY
   - variable: GEMINI_FLASH_MODEL
     value: gemini-2.5-flash
+    availability:
+      - RUNTIME
   - variable: GEMINI_PRO_MODEL
     value: gemini-2.5-pro
+    availability:
+      - RUNTIME
+  # 추후 실제 Gemini AI 채점을 활성화할 때 아래 주석을 해제하고
+  # `npx -y firebase-tools@latest apphosting:secrets:set GEMINI_API_KEY`로 시크릿을 등록하세요.
+  # - variable: GEMINI_API_KEY
+  #   secret: GEMINI_API_KEY
+  #   availability:
+  #     - RUNTIME
