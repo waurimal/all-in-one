@@ -1,0 +1,15 @@
+# Firebase App Hosting configuration (Seoul / Next.js SSR)
+runConfig:
+  minInstances: 0
+  maxInstances: 10
+  concurrency: 80
+  cpu: 1
+  memoryMiB: 1024
+
+env:
+  - variable: GEMINI_API_KEY
+    secret: GEMINI_API_KEY
+  - variable: GEMINI_FLASH_MODEL
+    value: gemini-2.5-flash
+  - variable: GEMINI_PRO_MODEL
+    value: gemini-2.5-pro

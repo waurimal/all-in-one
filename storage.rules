@@ -1,0 +1,18 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Only authenticated teacher can access their own anonymized/masked answer page images
+    match /teachers/{teacherId}/classrooms/{classroomId}/assessments/{assessmentId}/submissions/{studentSlotId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == teacherId;
+      allow write: if request.auth != null
+        && request.auth.uid == teacherId
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|webp|png)');
+      allow delete: if request.auth != null && request.auth.uid == teacherId;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

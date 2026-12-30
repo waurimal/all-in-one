@@ -1,0 +1,613 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (K-12 Assessment & Student Record SaaS - "all-in-one")
+    // ===============================================================
+    //
+    // Zero-Knowledge Teacher-Scoped Architecture:
+    //   All application data is strictly isolated under teachers/{teacherId}.
+    //   No student real names (PII) are ever permitted in plaintext anywhere
+    //   in Firestore; only anonymous student slots and client-side AES-256-GCM
+    //   encrypted roster vaults may be stored.
+    //   Parent document existence checks are intentionally omitted on subcollection
+    //   creates to support atomic client writeBatch creation (e.g., classroom +
+    //   studentSlots) without extra billed get()/exists() reads, while enforcing
+    //   strict path-to-field ownership binding on every document.
+    //
+    // 1. Collection: teachers/{teacherId}
+    //    Document ID: Firebase Auth UID (teacherId == request.auth.uid)
+    //    Fields:
+    //      - email: string (required, valid email, 3..254 chars) - PII, owner-only read
+    //      - schoolLevel: string (required, 'elementary' | 'middle' | 'high')
+    //      - defaultTone: string (required, 1..50 chars)
+    //      - privacyMode: string (required, 'e2ee' | 'local_only')
+    //      - retentionDays: int (required, 7..365)
+    //      - updatedAt: timestamp | ISO-8601 string (required)
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //
+    // 2. Collection: teachers/{teacherId}/classrooms/{classroomId}
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - year: int (required, 2020..2100)
+    //      - semester: int (required, 1..2)
+    //      - schoolLevel: string (required, 'elementary' | 'middle' | 'high')
+    //      - grade: string (required, 1..20 chars)
+    //      - className: string (required, 1..30 chars)
+    //      - subject: string (required, 1..50 chars)
+    //      - studentCount: int (required, 0..60)
+    //      - privacyMode: string (optional, 'e2ee' | 'local_only')
+    //      - rosterVault: map | null (optional, encrypted payload only:
+    //          compact { mode, salt, iv, ciphertext, updatedAt? } OR
+    //          WebCrypto { version, algorithm, kdf, iterations, saltBase64,
+    //                      ivBase64, ciphertextBase64, updatedAt };
+    //          strictly rejects plaintext 'students', 'names', 'name', 'realName')
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //      - updatedAt: timestamp | ISO-8601 string (optional)
+    //
+    // 3. Collection: teachers/{teacherId}/classrooms/{classroomId}/studentSlots/{studentSlotId}
+    //    Zero-PII Collection: Strictly forbids 'name', 'realName', or any extraneous fields.
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - classroomId: string (required, == path classroomId, immutable)
+    //      - slotNumber: int (required, 1..60)
+    //      - anonymousLabel: string (required, 1..30 chars)
+    //      - active: bool (required)
+    //      - studentSlotId: string (optional, == path studentSlotId, immutable)
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //      - updatedAt: timestamp | ISO-8601 string (optional)
+    //
+    // 4. Collection: teachers/{teacherId}/classrooms/{classroomId}/studentSlots/{studentSlotId}/memos/{memoId}
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - content: string (required, 1..2000 chars)
+    //      - createdAt: timestamp | ISO-8601 string (required, immutable)
+    //      - classroomId: string (optional, == path classroomId, immutable)
+    //      - studentSlotId: string (optional, == path studentSlotId, immutable)
+    //      - updatedAt: timestamp | ISO-8601 string (optional)
+    //
+    // 5. Collection: teachers/{teacherId}/classrooms/{classroomId}/studentSlots/{studentSlotId}/recordDrafts/{draftId}
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - classroomId: string (required, == path classroomId, immutable)
+    //      - studentSlotId: string (required, == path studentSlotId, immutable)
+    //      - category: string (required, 'subject_setuk' | 'elementary_subject' | 'creative_activity' | 'behavior_opinion')
+    //      - sourceAssessmentIds: list<string> (required, size <= 20)
+    //      - draftContent: string (required, 0..6000 chars)
+    //      - byteCount: int (required, 0..18000)
+    //      - status: string (required, 'draft' | 'reviewed' | 'final')
+    //      - updatedAt: timestamp | ISO-8601 string (required)
+    //      - slotNumber: int (optional, 1..60)
+    //      - maxBytes: int (optional, 1..18000)
+    //      - neisWarnings: list (optional, size <= 50)
+    //      - similarityScore: number (optional, 0..100)
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //
+    // 6. Collection: teachers/{teacherId}/classrooms/{classroomId}/assessments/{assessmentId}
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - classroomId: string (required, == path classroomId, immutable)
+    //      - title: string (required, 1..200 chars)
+    //      - achievementStandardCode: string (required, 0..50 chars)
+    //      - achievementStandardText: string (required, 0..1000 chars)
+    //      - promptQuestion: string (required, 0..4000 chars)
+    //      - scaleType: string (required, 'level_3' | 'level_4' | 'points')
+    //      - splitMode: string (required, 'qr' | 'fixed_pages')
+    //      - status: string (required, 'draft' | 'scanned' | 'calibrating' | 'grading' | 'reviewing' | 'completed')
+    //      - rubric: map (required, bounded schema)
+    //      - gradingJob: map | null (optional, bounded schema)
+    //      - pagesPerStudent: int (optional, 1..10)
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //      - updatedAt: timestamp | ISO-8601 string (optional)
+    //
+    // 7. Collection: teachers/{teacherId}/classrooms/{classroomId}/assessments/{assessmentId}/submissions/{submissionId}
+    //    Also supports collectionGroup('submissions') read queries filtered by:
+    //      where('teacherId', '==', request.auth.uid)
+    //    Fields:
+    //      - teacherId: string (required, == path teacherId, immutable)
+    //      - classroomId: string (required, == path classroomId, immutable)
+    //      - assessmentId: string (required, == path assessmentId, immutable)
+    //      - studentSlotId: string (required, 1..50 chars)
+    //      - slotNumber: int (required, 1..60)
+    //      - isCalibrationSample: bool (required)
+    //      - splitVerified: bool (required)
+    //      - pages: list<map> (required, size <= 10)
+    //      - grading: map | null (optional, bounded schema)
+    //      - feedback: map | null (optional, bounded schema)
+    //      - createdAt: timestamp | ISO-8601 string (optional, immutable)
+    //      - updatedAt: timestamp | ISO-8601 string (optional)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(teacherId) {
+      return isAuthenticated() && request.auth.uid == teacherId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.teacherId == request.auth.uid;
+    }
+
+    function uidUnchanged() {
+      return 'teacherId' in request.resource.data &&
+             request.resource.data.teacherId == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return 'teacherId' in request.resource.data &&
+             request.resource.data.teacherId == resource.data.teacherId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || isValidIntRange(data[field], minVal, maxVal);
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 40 &&
+             dateStr.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$');
+    }
+
+    function isValidTimestampOrDateString(val) {
+      return val is timestamp || isValidDateString(val);
+    }
+
+    function isValidOptionalTimestampOrDateString(data, field) {
+      return !(field in data) || isValidTimestampOrDateString(data[field]);
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidMap(mapVal, allowedKeys) {
+      return mapVal is map && mapVal.keys().hasOnly(allowedKeys);
+    }
+
+    function isValidSchoolLevel(val) {
+      return val in ['elementary', 'middle', 'high'];
+    }
+
+    function isValidPrivacyMode(val) {
+      return val in ['e2ee', 'local_only'];
+    }
+
+    // ===============================================================
+    // Nested Object Validators
+    // ===============================================================
+
+    // Strictly validates encrypted roster vault payload only.
+    // Supports compact format ({ mode, salt, iv, ciphertext }) and
+    // Web Crypto format ({ version, algorithm, kdf, iterations, saltBase64,
+    // ivBase64, ciphertextBase64, updatedAt }). Any plaintext key
+    // (such as 'students', 'names', 'name', 'realName') is rejected.
+    function isValidRosterVault(vault) {
+      let compactAllowed = ['mode', 'salt', 'iv', 'ciphertext', 'updatedAt'];
+      let compactRequired = ['mode', 'salt', 'iv', 'ciphertext'];
+      let webCryptoAllowed = [
+        'version', 'algorithm', 'kdf', 'iterations',
+        'saltBase64', 'ivBase64', 'ciphertextBase64', 'updatedAt'
+      ];
+
+      let isCompactValid =
+        isValidMap(vault, compactAllowed) &&
+        vault.keys().hasAll(compactRequired) &&
+        vault.mode in ['e2ee', 'AES-GCM', 'AES-256-GCM'] &&
+        isValidString(vault.salt, 1, 256) &&
+        isValidString(vault.iv, 1, 128) &&
+        isValidString(vault.ciphertext, 1, 65536) &&
+        isValidOptionalTimestampOrDateString(vault, 'updatedAt');
+
+      let isWebCryptoValid =
+        isValidMap(vault, webCryptoAllowed) &&
+        vault.keys().hasAll(webCryptoAllowed) &&
+        vault.version == 1 &&
+        vault.algorithm == 'AES-GCM' &&
+        vault.kdf == 'PBKDF2-SHA256' &&
+        isValidIntRange(vault.iterations, 100000, 1000000) &&
+        isValidString(vault.saltBase64, 1, 256) &&
+        isValidString(vault.ivBase64, 1, 128) &&
+        isValidString(vault.ciphertextBase64, 1, 65536) &&
+        isValidTimestampOrDateString(vault.updatedAt);
+
+      return vault is map &&
+             !('students' in vault) &&
+             !('names' in vault) &&
+             !('name' in vault) &&
+             !('realName' in vault) &&
+             (isCompactValid || isWebCryptoValid);
+    }
+
+    function isValidRubric(rubric) {
+      let allowedKeys = ['totalMaxScore', 'modelAnswer', 'partialCreditGuide', 'criteria'];
+      return isValidMap(rubric, allowedKeys) &&
+             rubric.keys().hasAll(['totalMaxScore', 'criteria']) &&
+             isValidNumberRange(rubric.totalMaxScore, 0, 1000) &&
+             isValidOptionalString(rubric, 'modelAnswer', 0, 10000) &&
+             isValidOptionalString(rubric, 'partialCreditGuide', 0, 5000) &&
+             isValidList(rubric.criteria, 30) &&
+             (rubric.criteria.size() == 0 || rubric.criteria[0] is map);
+    }
+
+    function isValidGradingJob(job) {
+      let allowedKeys = [
+        'status', 'totalCount', 'completedCount', 'reviewNeededCount',
+        'failedCount', 'calibrationSampleIds', 'startedAt', 'updatedAt', 'completedAt'
+      ];
+      return isValidMap(job, allowedKeys) &&
+             (!('status' in job) || job.status in ['idle', 'queued', 'running', 'completed', 'failed']) &&
+             isValidOptionalIntRange(job, 'totalCount', 0, 60) &&
+             isValidOptionalIntRange(job, 'completedCount', 0, 60) &&
+             isValidOptionalIntRange(job, 'reviewNeededCount', 0, 60) &&
+             isValidOptionalIntRange(job, 'failedCount', 0, 60) &&
+             (!('calibrationSampleIds' in job) || (
+               isValidList(job.calibrationSampleIds, 10) &&
+               (job.calibrationSampleIds.size() == 0 || isValidString(job.calibrationSampleIds[0], 1, 100))
+             )) &&
+             isValidOptionalTimestampOrDateString(job, 'startedAt') &&
+             isValidOptionalTimestampOrDateString(job, 'updatedAt') &&
+             isValidOptionalTimestampOrDateString(job, 'completedAt');
+    }
+
+    function isValidGrading(grading) {
+      let allowedKeys = [
+        'transcribedText', 'legibility', 'criterionScores', 'totalScore',
+        'needsTeacherReview', 'needsReview', 'reviewReason', 'teacherConfirmed', 'gradedAt'
+      ];
+      return isValidMap(grading, allowedKeys) &&
+             isValidOptionalString(grading, 'transcribedText', 0, 15000) &&
+             (!('legibility' in grading) || grading.legibility in ['high', 'medium', 'low']) &&
+             (!('criterionScores' in grading) || (
+               isValidList(grading.criterionScores, 30) &&
+               (grading.criterionScores.size() == 0 || grading.criterionScores[0] is map)
+             )) &&
+             (!('totalScore' in grading) || isValidNumberRange(grading.totalScore, 0, 1000)) &&
+             isValidOptionalBool(grading, 'needsTeacherReview') &&
+             isValidOptionalBool(grading, 'needsReview') &&
+             isValidOptionalString(grading, 'reviewReason', 0, 1000) &&
+             isValidOptionalBool(grading, 'teacherConfirmed') &&
+             isValidOptionalTimestampOrDateString(grading, 'gradedAt');
+    }
+
+    function isValidFeedback(feedback) {
+      let allowedKeys = [
+        'strength', 'improvement', 'tip', 'fullText', 'tone', 'teacherConfirmed', 'updatedAt'
+      ];
+      return isValidMap(feedback, allowedKeys) &&
+             isValidOptionalString(feedback, 'strength', 0, 2000) &&
+             isValidOptionalString(feedback, 'improvement', 0, 2000) &&
+             isValidOptionalString(feedback, 'tip', 0, 2000) &&
+             isValidOptionalString(feedback, 'fullText', 0, 6000) &&
+             isValidOptionalString(feedback, 'tone', 1, 50) &&
+             isValidOptionalBool(feedback, 'teacherConfirmed') &&
+             isValidOptionalTimestampOrDateString(feedback, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidTeacher(data) {
+      let requiredFields = [
+        'email', 'schoolLevel', 'defaultTone', 'privacyMode', 'retentionDays', 'updatedAt'
+      ];
+      let allowedFields = [
+        'email', 'schoolLevel', 'defaultTone', 'privacyMode', 'retentionDays', 'updatedAt', 'createdAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             isValidEmail(data.email) &&
+             isValidSchoolLevel(data.schoolLevel) &&
+             isValidString(data.defaultTone, 1, 50) &&
+             isValidPrivacyMode(data.privacyMode) &&
+             isValidIntRange(data.retentionDays, 7, 365) &&
+             isValidTimestampOrDateString(data.updatedAt) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt');
+    }
+
+    function isValidClassroom(data, teacherId) {
+      let requiredFields = [
+        'teacherId', 'year', 'semester', 'schoolLevel',
+        'grade', 'className', 'subject', 'studentCount'
+      ];
+      let allowedFields = [
+        'teacherId', 'year', 'semester', 'schoolLevel',
+        'grade', 'className', 'subject', 'studentCount',
+        'privacyMode', 'rosterVault', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             !('students' in data) &&
+             !('names' in data) &&
+             data.teacherId == teacherId &&
+             isValidIntRange(data.year, 2020, 2100) &&
+             isValidIntRange(data.semester, 1, 2) &&
+             isValidSchoolLevel(data.schoolLevel) &&
+             isValidString(data.grade, 1, 20) &&
+             isValidString(data.className, 1, 30) &&
+             isValidString(data.subject, 1, 50) &&
+             isValidIntRange(data.studentCount, 0, 60) &&
+             (!('privacyMode' in data) || isValidPrivacyMode(data.privacyMode)) &&
+             (!('rosterVault' in data) || data.rosterVault == null || isValidRosterVault(data.rosterVault)) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidStudentSlot(data, teacherId, classroomId, studentSlotId) {
+      let requiredFields = [
+        'teacherId', 'classroomId', 'slotNumber', 'anonymousLabel', 'active'
+      ];
+      let allowedFields = [
+        'teacherId', 'classroomId', 'slotNumber', 'anonymousLabel', 'active',
+        'studentSlotId', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             !('name' in data) &&
+             !('realName' in data) &&
+             data.teacherId == teacherId &&
+             data.classroomId == classroomId &&
+             isValidIntRange(data.slotNumber, 1, 60) &&
+             isValidString(data.anonymousLabel, 1, 30) &&
+             data.active is bool &&
+             (!('studentSlotId' in data) || data.studentSlotId == studentSlotId) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidMemo(data, teacherId, classroomId, studentSlotId) {
+      let requiredFields = ['teacherId', 'content', 'createdAt'];
+      let allowedFields = [
+        'teacherId', 'classroomId', 'studentSlotId', 'content', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.teacherId == teacherId &&
+             (!('classroomId' in data) || data.classroomId == classroomId) &&
+             (!('studentSlotId' in data) || data.studentSlotId == studentSlotId) &&
+             isValidString(data.content, 1, 2000) &&
+             isValidTimestampOrDateString(data.createdAt) &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidRecordDraft(data, teacherId, classroomId, studentSlotId) {
+      let requiredFields = [
+        'teacherId', 'classroomId', 'studentSlotId', 'category',
+        'sourceAssessmentIds', 'draftContent', 'byteCount', 'status', 'updatedAt'
+      ];
+      let allowedFields = [
+        'teacherId', 'classroomId', 'studentSlotId', 'slotNumber', 'category',
+        'sourceAssessmentIds', 'draftContent', 'byteCount', 'maxBytes',
+        'neisWarnings', 'similarityScore', 'status', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.teacherId == teacherId &&
+             data.classroomId == classroomId &&
+             data.studentSlotId == studentSlotId &&
+             isValidOptionalIntRange(data, 'slotNumber', 1, 60) &&
+             data.category in [
+               'subject_setuk', 'elementary_subject', 'creative_activity', 'behavior_opinion'
+             ] &&
+             isValidList(data.sourceAssessmentIds, 20) &&
+             (data.sourceAssessmentIds.size() == 0 || isValidString(data.sourceAssessmentIds[0], 1, 100)) &&
+             isValidString(data.draftContent, 0, 6000) &&
+             isValidIntRange(data.byteCount, 0, 18000) &&
+             isValidOptionalIntRange(data, 'maxBytes', 1, 18000) &&
+             (!('neisWarnings' in data) || isValidList(data.neisWarnings, 50)) &&
+             (!('similarityScore' in data) || isValidNumberRange(data.similarityScore, 0, 100)) &&
+             data.status in ['draft', 'reviewed', 'final'] &&
+             isValidTimestampOrDateString(data.updatedAt) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt');
+    }
+
+    function isValidAssessment(data, teacherId, classroomId) {
+      let requiredFields = [
+        'teacherId', 'classroomId', 'title', 'achievementStandardCode',
+        'achievementStandardText', 'promptQuestion', 'scaleType', 'splitMode',
+        'status', 'rubric'
+      ];
+      let allowedFields = [
+        'teacherId', 'classroomId', 'title', 'achievementStandardCode',
+        'achievementStandardText', 'promptQuestion', 'scaleType', 'splitMode',
+        'pagesPerStudent', 'status', 'rubric', 'gradingJob', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.teacherId == teacherId &&
+             data.classroomId == classroomId &&
+             isValidString(data.title, 1, 200) &&
+             isValidString(data.achievementStandardCode, 0, 50) &&
+             isValidString(data.achievementStandardText, 0, 1000) &&
+             isValidString(data.promptQuestion, 0, 4000) &&
+             data.scaleType in ['level_3', 'level_4', 'points'] &&
+             data.splitMode in ['qr', 'fixed_pages'] &&
+             isValidOptionalIntRange(data, 'pagesPerStudent', 1, 10) &&
+             data.status in ['draft', 'scanned', 'calibrating', 'grading', 'reviewing', 'completed'] &&
+             isValidRubric(data.rubric) &&
+             (!('gradingJob' in data) || data.gradingJob == null || isValidGradingJob(data.gradingJob)) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    function isValidSubmission(data, teacherId, classroomId, assessmentId) {
+      let requiredFields = [
+        'teacherId', 'classroomId', 'assessmentId', 'studentSlotId',
+        'slotNumber', 'isCalibrationSample', 'splitVerified', 'pages'
+      ];
+      let allowedFields = [
+        'teacherId', 'classroomId', 'assessmentId', 'studentSlotId',
+        'slotNumber', 'isCalibrationSample', 'splitVerified', 'pages',
+        'grading', 'feedback', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(requiredFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.teacherId == teacherId &&
+             data.classroomId == classroomId &&
+             data.assessmentId == assessmentId &&
+             isValidString(data.studentSlotId, 1, 50) &&
+             isValidIntRange(data.slotNumber, 1, 60) &&
+             data.isCalibrationSample is bool &&
+             data.splitVerified is bool &&
+             isValidList(data.pages, 10) &&
+             (data.pages.size() == 0 || data.pages[0] is map) &&
+             (!('grading' in data) || data.grading == null || isValidGrading(data.grading)) &&
+             (!('feedback' in data) || data.feedback == null || isValidFeedback(data.feedback)) &&
+             isValidOptionalTimestampOrDateString(data, 'createdAt') &&
+             isValidOptionalTimestampOrDateString(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Group Query Rule: submissions
+    // ===============================================================
+    // Read-only recursive wildcard supporting collectionGroup('submissions')
+    // queries filtered by where('teacherId', '==', request.auth.uid).
+    // Writes are NEVER permitted here; writes must match the canonical path below.
+    match /{path=**}/submissions/{submissionId} {
+      allow read: if isDocOwner();
+    }
+
+    // ===============================================================
+    // Teacher-Scoped Collection Hierarchy
+    // ===============================================================
+
+    match /teachers/{teacherId} {
+      // Strictly owner-only read (document contains teacher PII: email)
+      allow read: if isOwner(teacherId);
+      allow create: if isOwner(teacherId) &&
+                       isValidTeacher(request.resource.data);
+      allow update: if isOwner(teacherId) &&
+                       isValidTeacher(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if isOwner(teacherId);
+
+      match /classrooms/{classroomId} {
+        allow read: if isOwner(teacherId);
+        allow create: if isOwner(teacherId) &&
+                         uidUnchanged() &&
+                         isValidClassroom(request.resource.data, teacherId);
+        allow update: if isOwner(teacherId) &&
+                         uidNotModified() &&
+                         areImmutableFieldsUnchanged(['teacherId', 'createdAt']) &&
+                         isValidClassroom(request.resource.data, teacherId);
+        allow delete: if isOwner(teacherId);
+
+        match /studentSlots/{studentSlotId} {
+          allow read: if isOwner(teacherId);
+          allow create: if isOwner(teacherId) &&
+                           uidUnchanged() &&
+                           isValidStudentSlot(request.resource.data, teacherId, classroomId, studentSlotId);
+          allow update: if isOwner(teacherId) &&
+                           uidNotModified() &&
+                           areImmutableFieldsUnchanged(['teacherId', 'classroomId', 'studentSlotId', 'createdAt']) &&
+                           isValidStudentSlot(request.resource.data, teacherId, classroomId, studentSlotId);
+          allow delete: if isOwner(teacherId);
+
+          match /memos/{memoId} {
+            allow read: if isOwner(teacherId);
+            allow create: if isOwner(teacherId) &&
+                             uidUnchanged() &&
+                             isValidMemo(request.resource.data, teacherId, classroomId, studentSlotId);
+            allow update: if isOwner(teacherId) &&
+                             uidNotModified() &&
+                             areImmutableFieldsUnchanged(['teacherId', 'classroomId', 'studentSlotId', 'createdAt']) &&
+                             isValidMemo(request.resource.data, teacherId, classroomId, studentSlotId);
+            allow delete: if isOwner(teacherId);
+          }
+
+          match /recordDrafts/{draftId} {
+            allow read: if isOwner(teacherId);
+            allow create: if isOwner(teacherId) &&
+                             uidUnchanged() &&
+                             isValidRecordDraft(request.resource.data, teacherId, classroomId, studentSlotId);
+            allow update: if isOwner(teacherId) &&
+                             uidNotModified() &&
+                             areImmutableFieldsUnchanged(['teacherId', 'classroomId', 'studentSlotId', 'createdAt']) &&
+                             isValidRecordDraft(request.resource.data, teacherId, classroomId, studentSlotId);
+            allow delete: if isOwner(teacherId);
+          }
+        }
+
+        match /assessments/{assessmentId} {
+          allow read: if isOwner(teacherId);
+          allow create: if isOwner(teacherId) &&
+                           uidUnchanged() &&
+                           isValidAssessment(request.resource.data, teacherId, classroomId);
+          allow update: if isOwner(teacherId) &&
+                           uidNotModified() &&
+                           areImmutableFieldsUnchanged(['teacherId', 'classroomId', 'createdAt']) &&
+                           isValidAssessment(request.resource.data, teacherId, classroomId);
+          allow delete: if isOwner(teacherId);
+
+          match /submissions/{submissionId} {
+            allow read: if isOwner(teacherId);
+            allow create: if isOwner(teacherId) &&
+                             uidUnchanged() &&
+                             isValidSubmission(request.resource.data, teacherId, classroomId, assessmentId);
+            allow update: if isOwner(teacherId) &&
+                             uidNotModified() &&
+                             areImmutableFieldsUnchanged(['teacherId', 'classroomId', 'assessmentId', 'createdAt']) &&
+                             isValidSubmission(request.resource.data, teacherId, classroomId, assessmentId);
+            allow delete: if isOwner(teacherId);
+          }
+        }
+      }
+    }
+
+    // ===============================================================
+    // Default Deny All Unmatched Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
