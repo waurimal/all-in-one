@@ -48,7 +48,7 @@ interface StepRosterVaultProps {
   onNext: () => void;
 }
 
-const CLASS_NAME_SUGGESTIONS = Array.from({ length: 15 }, (_, i) => `${i + 1}반`);
+const CLASS_NAME_OPTIONS = Array.from({ length: 15 }, (_, i) => `${i + 1}반`);
 
 export default function StepRosterVault({
   classroom,
@@ -342,22 +342,24 @@ export default function StepRosterVault({
 
             <div>
               <label htmlFor="cls-name" className="block text-xs font-semibold text-slate-600">
-                반
+                반 (1~15반)
               </label>
-              <input
+              <select
                 id="cls-name"
-                type="text"
-                list="class-name-presets"
-                value={classroom.className}
+                value={
+                  CLASS_NAME_OPTIONS.includes(classroom.className)
+                    ? classroom.className
+                    : "1반"
+                }
                 onChange={(e) => onUpdateClassroom({ ...classroom, className: e.target.value })}
-                placeholder="예: 3반"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <datalist id="class-name-presets">
-                {CLASS_NAME_SUGGESTIONS.map((cls) => (
-                  <option key={cls} value={cls} />
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+              >
+                {CLASS_NAME_OPTIONS.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
 
             <div>
