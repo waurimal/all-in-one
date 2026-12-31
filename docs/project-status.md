@@ -25,10 +25,9 @@
    - `pdfjs-dist` 1쪽 단위 스트리밍 렌더링(저사양 PC 메모리 보호)
    - **전용 QR 자동 분할** 및 **일반 자체 답안지 고정 페이지 수 분할** 양방향 지원
    - 업로드 전 `Canvas` 상단 이름란 로컬 마스킹, 회전/삭제/학생 재매칭 검수 UI
-   - 스캐너 없이 즉시 체험할 수 있는 샘플 일괄 스캔 PDF 생성 기능
 5. **표본 캘리브레이션 & Split View 고속 채점 (`src/components/StepCalibrationGrade.tsx`, `src/app/api/ai/grade/route.ts`)**
    - 대표 답안 3~5장 표본 채점·교사 보정 후 확정 기준(Few-Shot)으로 나머지 반 전체 일괄 채점
-   - 검토 필요(악필·경계선 점수) 우선 필터링, 확대/전사 편집, `J/K` 단축키 지원
+   - 검토 필요(악필·경계선 점수) 우선 필터링, 확대/전사 편집, 단축키 지원
 6. **맞춤형 피드백 & NEIS 학생부 검증 (`src/lib/neis/engine.ts`, `src/components/StepFeedbackRecords.tsx`)**
    - 학교급별 톤(초등/중등/고등) 개별 피드백 일괄 생성
    - 결정론적 NEIS UTF-8 바이트 계산(한글 3B / 영문·공백 1B / 줄바꿈 2B), 기재 금지어·문체 탐지, 학급 내 유사도 경고 및 차별화 재생성
@@ -40,23 +39,44 @@
 
 ---
 
-## 2. 검증 현황
+## 2. 완료된 Phase 2 고도화 기능 (1~5 전체 완료)
 
-- `npm test` (Vitest): **7/7 통과** (`rosterVault.test.ts`, `engine.test.ts`)
-- `npm run typecheck` (`tsc --noEmit`): **오류 0건**
-- `npm run build` (`next build`): **성공**
-- 라이브 배포 상태 확인: `GET /api/health` → **HTTP 200 OK** (현재 데모 모드 활성)
+1. **2022 개정 교육과정 성취기준 내장 DB 및 자동 검색 (`src/lib/curriculum/standards2022.ts`, `src/components/StepRubricBuilder.tsx`)**
+   - 초·중·고 핵심 교과 46종 성취기준(코드·교과·영역·키워드·서·논술형 예시 문항) 내장
+   - 학교급/교과 필터 및 코드·개념어 실시간 검색, 원클릭 성취기준·예시 문항 동시 적용
+2. **일반 답안지 상단 이름/학번 크롭 보조 인식 + 드래그 마스킹 영역 편집 (`src/components/InteractiveMaskEditor.tsx`, `src/app/api/ai/detect-header/route.ts`, `src/lib/pdf/localScanEngine.ts`)**
+   - 1쪽 미리보기 위 마우스·터치 드래그 및 키보드 좌표 슬라이더/프리셋으로 커스텀 마스킹 영역 지정
+   - 상단 기입란만 경량 크롭(~15KB)해 Gemini Flash로 학번·텍스트 추출 후 **교사 브라우저 로컬에서 명렬표와 대조(명렬표 서버 미전송)**
+   - 순서가 뒤섞인 일반 답안지 샘플 PDF 생성 + 번호순 자동 정렬 기능 추가
+3. **인쇄용 개별 피드백 카드 PDF 생성 (`src/lib/pdf/feedbackCardGenerator.ts`, `src/components/StepFeedbackRecords.tsx`)**
+   - 브라우저 로컬에서 복호화된 학생 실명을 결합해 한글 A4 피드백 카드 PDF 생성(Zero-Knowledge 유지)
+   - **2명/쪽 (A4 반절 절취선 절약형)** 및 **1명/쪽 (A4 루브릭 막대 상세 리포트)** 양식 선택, 학급 일괄·개별 다운로드 지원
+4. **다중 수행평가 누적 관리 & 모바일 친화 수시 관찰 메모 UI (`src/components/TeacherStudio.tsx`, `src/components/QuickMemoSheet.tsx`, `src/lib/storage/localStore.ts`)**
+   - 한 학급 내 여러 수행평가를 추가·전환·누적 저장(IndexedDB v1→v2 무중단 자동 마이그레이션)
+   - 학생부 생성 시 체크박스로 다중 수행평가를 묶어 성장 중심 세특/교과발달 초안 종합 생성(누적 CSV 포함)
+   - 어느 단계에서나 열 수 있는 모바일 친화 수시 관찰 메모 시트(원탭 학생 칩, `#태그`, Web Speech 음성 입력, 실명 자동 익명화, `safe-area` 하단 FAB)
+5. **UI/UX·수식 렌더링·유사도 매트릭스·QR PDF 개선 (`src/lib/math/latexToHtml.ts`, `src/components/MathText.tsx`, `src/components/SimilarityMatrix.tsx`, `src/components/StepCalibrationGrade.tsx`, `src/lib/pdf/qrSheetGenerator.ts`)**
+   - QR 답안지 PDF: 성취기준 자동 줄바꿈, 채점 기준표 요약 인쇄 토글, 공용 빈 답안지 출력, 4코너 스캔 정렬 마커
+   - Split View 고속 채점: 경량 XSS-safe **LaTeX→네이티브 MathML 수식 렌더링**, 확장 단축키(`J`/`K`, `[`/`]`, `0-9`, `Enter`, `Z`, `?`), 학급 평균/최고·최저/확정률 통계 바
+   - 학생부 스튜디오: **학급 내 표현 유사도 히트맵 매트릭스**, 공통 표현 나란히 비교 패널, 1클릭 **어미 자동 보정(`~했습니다.` → `~함.`)**
 
 ---
 
-## 3. 다음 이어서 진행할 작업 후보
+## 3. 검증 현황
 
-1. **실제 Gemini 멀티모달 AI 활성화**
+- `npm test` (Vitest): **16/16 통과** (`standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
+- `npm run typecheck` (`tsc --noEmit`): **오류 0건**
+- `npm run build` (`next build`): **성공** (전체 10개 경로 빌드 완료, `/api/ai/detect-header` 포함)
+
+---
+
+## 4. 다음 이어서 진행할 작업 후보
+
+1. **GitHub 푸시 및 Firebase App Hosting 라이브 반영**
+   - Phase 2 변경사항 커밋·푸시 → 라이브 URL 자동 업데이트
+2. **실제 Gemini 멀티모달 AI 활성화**
    - `npx -y firebase-tools@latest apphosting:secrets:set GEMINI_API_KEY --project all-in-one-studio-5023c`
    - `apphosting.yaml`의 `GEMINI_API_KEY` 시크릿 주석 해제 후 재배포
-2. **Firebase Auth(Google 로그인) + Firestore/Storage 실연동**
+3. **Firebase Auth(Google 로그인) + Firestore/Storage 실연동**
    - Firebase 콘솔에서 Authentication(Google 로그인), Firestore(`asia-northeast3`), Storage 활성화
    - 웹 앱 `NEXT_PUBLIC_FIREBASE_*` 값을 `apphosting.yaml`에 추가 및 `firestore.rules` / `storage.rules` 배포
-3. **현장 테스트 피드백 반영 및 Phase 2 기능 확장**
-   - 2022 개정 교육과정 성취기준 검색 DB 내장
-   - 일반 답안지 상단 이름칸 크롭 인식(Gemini Flash) 및 Cloud Functions v2 비동기 일괄 채점 큐 적용

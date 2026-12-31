@@ -1,5 +1,11 @@
 import jsQR from "jsqr";
-import type { MaskRegion, ScannedPage, SplitMode, StudentSlot } from "@/types/domain";
+import type {
+  MaskRegion,
+  RosterPlaintextMap,
+  ScannedPage,
+  SplitMode,
+  StudentSlot,
+} from "@/types/domain";
 import { decodeQrPayload, DEFAULT_QR_MASK_REGION } from "./qrSheetGenerator";
 
 let workerConfigured = false;
@@ -13,11 +19,10 @@ async function loadPdfJs() {
   return pdfjs;
 }
 
-function createMaskedCanvas(
+function drawRotatedSource(
   sourceCanvas: HTMLCanvasElement,
-  rotation: 0 | 90 | 180 | 270,
-  maskRegion: MaskRegion
-): { maskedDataUrl: string; width: number; height: number } {
+  rotation: 0 | 90 | 180 | 270
+): HTMLCanvasElement {
   const isRotated90 = rotation === 90 || rotation === 270;
   const outW = isRotated90 ? sourceCanvas.height : sourceCanvas.width;
   const outH = isRotated90 ? sourceCanvas.width : sourceCanvas.height;
@@ -33,8 +38,22 @@ function createMaskedCanvas(
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.drawImage(sourceCanvas, -sourceCanvas.width / 2, -sourceCanvas.height / 2);
   ctx.restore();
+  return canvas;
+}
 
-  // Apply local PII masking box (solid black + white label) BEFORE upload
+function createMaskedCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  rotation: 0 | 90 | 180 | 270,
+  maskRegion: MaskRegion
+): { maskedDataUrl: string; width: number; height: number } {
+  const canvas = drawRotatedSource(sourceCanvas, rotation);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable.");
+
+  const outW = canvas.width;
+  const outH = canvas.height;
+
+  // Apply local PII masking box (solid slate-900 + crisp label) BEFORE upload
   const mx = Math.round(outW * maskRegion.x);
   const my = Math.round(outH * maskRegion.y);
   const mw = Math.round(outW * maskRegion.width);
@@ -43,8 +62,8 @@ function createMaskedCanvas(
   ctx.fillStyle = "#0f172a";
   ctx.fillRect(mx, my, mw, mh);
   ctx.fillStyle = "#f8fafc";
-  ctx.font = "bold 20px sans-serif";
-  ctx.fillText("PII MASKED LOCALLY", mx + 16, my + Math.max(30, mh / 2 + 6));
+  ctx.font = `bold ${Math.max(14, Math.min(22, Math.round(mh * 0.22)))}px sans-serif`;
+  ctx.fillText("PII MASKED LOCALLY", mx + 14, my + Math.max(24, mh / 2 + 6));
 
   const maskedDataUrl = canvas.toDataURL("image/jpeg", 0.82);
   canvas.width = 0;
@@ -88,6 +107,7 @@ export async function processBatchPdfLocally(params: {
   splitMode: SplitMode;
   pagesPerStudent: number;
   maskRegion?: MaskRegion;
+  demoHintSlotNumbers?: number[];
   onProgress?: (current: number, total: number) => void;
 }): Promise<ScannedPage[]> {
   const pdfjs = await loadPdfJs();
@@ -144,6 +164,7 @@ export async function processBatchPdfLocally(params: {
             pageIndex: decodedQr?.pageIndex,
           }
         : undefined,
+      demoHintSlotNumber: params.demoHintSlotNumbers?.[pageNum - 1],
       assignedSlotId: null,
       pageOrderForStudent: 1,
       maskRegion,
@@ -205,7 +226,7 @@ export function applySplitAssignment(
 }
 
 /**
- * Re-renders the masked image locally when the teacher rotates a page or adjusts the PII masking height.
+ * Re-renders the masked image locally when the teacher rotates a page or adjusts the PII masking region.
  */
 export async function updatePageMaskAndRotation(
   page: ScannedPage,
@@ -239,6 +260,107 @@ export async function updatePageMaskAndRotation(
     img.onerror = () => reject(new Error("페이지 이미지를 다시 불러오지 못했습니다."));
     img.src = page.localPreviewDataUrl;
   });
+}
+
+/**
+ * Crops ONLY the selected header/masking region into a tiny (~15KB) JPEG data URL
+ * so Gemini Flash can read student numbers on shuffled non-QR answer sheets
+ * without ever sending the classroom roster to the server.
+ */
+export async function cropMaskRegionDataUrl(page: ScannedPage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const src = document.createElement("canvas");
+      src.width = img.naturalWidth;
+      src.height = img.naturalHeight;
+      const srcCtx = src.getContext("2d");
+      if (!srcCtx) {
+        reject(new Error("Canvas unavailable"));
+        return;
+      }
+      srcCtx.drawImage(img, 0, 0);
+      const rotated = drawRotatedSource(src, page.rotation);
+      src.width = 0;
+      src.height = 0;
+
+      const sx = Math.max(0, Math.round(rotated.width * page.maskRegion.x));
+      const sy = Math.max(0, Math.round(rotated.height * page.maskRegion.y));
+      const sw = Math.max(16, Math.min(rotated.width - sx, Math.round(rotated.width * page.maskRegion.width)));
+      const sh = Math.max(16, Math.min(rotated.height - sy, Math.round(rotated.height * page.maskRegion.height)));
+
+      const scale = Math.min(1, 560 / Math.max(sw, 1));
+      const cropCanvas = document.createElement("canvas");
+      cropCanvas.width = Math.max(16, Math.round(sw * scale));
+      cropCanvas.height = Math.max(16, Math.round(sh * scale));
+      const cropCtx = cropCanvas.getContext("2d");
+      if (!cropCtx) {
+        rotated.width = 0;
+        rotated.height = 0;
+        reject(new Error("Crop Canvas unavailable"));
+        return;
+      }
+
+      cropCtx.drawImage(rotated, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+      const dataUrl = cropCanvas.toDataURL("image/jpeg", 0.76);
+
+      rotated.width = 0;
+      rotated.height = 0;
+      cropCanvas.width = 0;
+      cropCanvas.height = 0;
+      resolve(dataUrl);
+    };
+    img.onerror = () => reject(new Error("상단 영역 크롭 중 이미지를 불러오지 못했습니다."));
+    img.src = page.localPreviewDataUrl;
+  });
+}
+
+/**
+ * Matches a header-crop detection result against the classroom's student slots strictly inside
+ * the teacher's browser (matching by slotNumber first, then locally matching extractedHeaderText
+ * against decrypted rosterMap without ever sending the roster to the server).
+ */
+export function resolveHeaderMatchLocally(params: {
+  detectedSlotNumber: number | null;
+  extractedHeaderText: string;
+  slots: StudentSlot[];
+  rosterMap: RosterPlaintextMap | null;
+}): {
+  matchedSlotId: string | null;
+  matchedSlotNumber: number | null;
+  matchedBy: "slot_number" | "local_name" | "unmatched";
+} {
+  if (params.detectedSlotNumber !== null) {
+    const byNum = params.slots.find((s) => s.slotNumber === params.detectedSlotNumber);
+    if (byNum) {
+      return {
+        matchedSlotId: byNum.studentSlotId,
+        matchedSlotNumber: byNum.slotNumber,
+        matchedBy: "slot_number",
+      };
+    }
+  }
+
+  // Fallback: local-only real-name substring match inside browser memory
+  const normalizedHeader = params.extractedHeaderText.replace(/\s+/g, "");
+  if (normalizedHeader && params.rosterMap) {
+    for (const slot of params.slots) {
+      const name = params.rosterMap[slot.studentSlotId]?.name?.trim();
+      if (name && name.length >= 2 && normalizedHeader.includes(name)) {
+        return {
+          matchedSlotId: slot.studentSlotId,
+          matchedSlotNumber: slot.slotNumber,
+          matchedBy: "local_name",
+        };
+      }
+    }
+  }
+
+  return {
+    matchedSlotId: null,
+    matchedSlotNumber: null,
+    matchedBy: "unmatched",
+  };
 }
 
 /**

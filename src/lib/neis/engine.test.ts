@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateNeisBytes,
+  computeClassSimilarityMatrix,
   detectClassRecordSimilarity,
+  extractSharedPhrases,
+  normalizeToNominalEnding,
   validateNeisRecord,
 } from "./engine";
 
@@ -24,6 +27,17 @@ describe("NEIS deterministic validation engine", () => {
     expect(categories).toContain("ending_style");
   });
 
+  it("auto-normalizes polite/narrative Korean endings into NEIS nominal endings", () => {
+    const raw =
+      "기후 변화 그래프를 분석했습니다. 모둠 토의에서 탁월한 역량을 보였습니다. 발표가 매우 인상적이다.";
+    const normalized = normalizeToNominalEnding(raw);
+    expect(normalized).toBe(
+      "기후 변화 그래프를 분석함. 모둠 토의에서 탁월한 역량을 보임. 발표가 매우 인상적임."
+    );
+    const check = validateNeisRecord(normalized, 1500);
+    expect(check.warnings.some((w) => w.category === "ending_style")).toBe(false);
+  });
+
   it("detects over-limit byte counts cleanly", () => {
     const longText = "가".repeat(501); // 1503 bytes > 1500
     const result = validateNeisRecord(longText, 1500);
@@ -31,8 +45,8 @@ describe("NEIS deterministic validation engine", () => {
     expect(result.isOverLimit).toBe(true);
   });
 
-  it("flags overly similar student records across a class", () => {
-    const alerts = detectClassRecordSimilarity([
+  it("builds full symmetric class similarity matrix and extracts shared phrases", () => {
+    const drafts = [
       {
         studentSlotId: "STU_01",
         draftContent:
@@ -48,10 +62,21 @@ describe("NEIS deterministic validation engine", () => {
         draftContent:
           "역사적 사료의 신뢰도를 비판적으로 검토하고 시대별 인과관계를 표로 구조화하여 발표함.",
       },
-    ]);
+    ];
 
+    const alerts = detectClassRecordSimilarity(drafts);
     expect(alerts).toHaveLength(1);
     expect(alerts[0].studentSlotIdA).toBe("STU_01");
     expect(alerts[0].studentSlotIdB).toBe("STU_02");
+    expect(alerts[0].sharedPhrases.length).toBeGreaterThan(0);
+
+    const matrixRes = computeClassSimilarityMatrix(drafts);
+    expect(matrixRes.matrix[0][0]).toBe(1);
+    expect(matrixRes.matrix[0][1]).toBe(matrixRes.matrix[1][0]);
+    expect(matrixRes.matrix[0][1]).toBeGreaterThan(0.52);
+    expect(matrixRes.matrix[0][2]).toBeLessThan(0.2);
+
+    const shared = extractSharedPhrases(drafts[0].draftContent, drafts[1].draftContent);
+    expect(shared).toContain("환경 문제의");
   });
 });

@@ -13,13 +13,20 @@ const DB_NAME = "all-in-one-teacher-studio";
 const DB_VERSION = 1;
 
 export interface WorkspaceSnapshot {
+  version?: 2;
   classroom: Classroom;
-  assessment: Assessment;
-  scannedPages: ScannedPage[];
-  submissions: Submission[];
+  /** Primary list of all assessments in this classroom */
+  assessments: Assessment[];
+  activeAssessmentId: string;
+  scannedPagesByAssessment: Record<string, ScannedPage[]>;
+  submissionsByAssessment: Record<string, Submission[]>;
   memos: TeacherMemo[];
   recordDrafts: StudentRecordDraft[];
   updatedAt: string;
+  /** Legacy v1 fields retained optionally for transparent migration */
+  assessment?: Assessment;
+  scannedPages?: ScannedPage[];
+  submissions?: Submission[];
 }
 
 interface StudioDBSchema {
@@ -58,16 +65,50 @@ function getDb() {
   return dbPromise;
 }
 
+/**
+ * Normalizes legacy v1 single-assessment snapshots into v2 multi-assessment snapshots seamlessly.
+ */
+export function normalizeWorkspaceSnapshot(raw: WorkspaceSnapshot): WorkspaceSnapshot {
+  if (raw.assessments && raw.assessments.length > 0 && raw.activeAssessmentId) {
+    return {
+      ...raw,
+      version: 2,
+      scannedPagesByAssessment: raw.scannedPagesByAssessment ?? {},
+      submissionsByAssessment: raw.submissionsByAssessment ?? {},
+      memos: raw.memos ?? [],
+      recordDrafts: raw.recordDrafts ?? [],
+    };
+  }
+
+  if (raw.assessment) {
+    const legacyId = raw.assessment.id;
+    return {
+      version: 2,
+      classroom: raw.classroom,
+      assessments: [raw.assessment],
+      activeAssessmentId: legacyId,
+      scannedPagesByAssessment: { [legacyId]: raw.scannedPages ?? [] },
+      submissionsByAssessment: { [legacyId]: raw.submissions ?? [] },
+      memos: raw.memos ?? [],
+      recordDrafts: raw.recordDrafts ?? [],
+      updatedAt: raw.updatedAt,
+    };
+  }
+
+  return raw;
+}
+
 export async function saveWorkspaceLocal(snapshot: WorkspaceSnapshot): Promise<void> {
   const db = await getDb();
   if (!db) return;
-  await db.put("workspace", snapshot, "current");
+  await db.put("workspace", { ...snapshot, version: 2 }, "current");
 }
 
 export async function loadWorkspaceLocal(): Promise<WorkspaceSnapshot | null> {
   const db = await getDb();
   if (!db) return null;
-  return (await db.get("workspace", "current")) ?? null;
+  const saved = await db.get("workspace", "current");
+  return saved ? normalizeWorkspaceSnapshot(saved) : null;
 }
 
 export async function saveLocalRosterOnly(

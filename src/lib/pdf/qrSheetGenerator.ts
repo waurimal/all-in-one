@@ -36,7 +36,7 @@ export function decodeQrPayload(raw: string): QrPayload | null {
   };
 }
 
-function wrapKoreanLines(
+export function wrapKoreanLines(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number
@@ -64,14 +64,50 @@ function wrapKoreanLines(
   return lines;
 }
 
+function drawCornerFiducials(ctx: CanvasRenderingContext2D, W: number, H: number) {
+  const m = 34;
+  const len = 24;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 3;
+
+  // Top-left
+  ctx.beginPath();
+  ctx.moveTo(m, m + len);
+  ctx.lineTo(m, m);
+  ctx.lineTo(m + len, m);
+  ctx.stroke();
+
+  // Top-right
+  ctx.beginPath();
+  ctx.moveTo(W - m - len, m);
+  ctx.lineTo(W - m, m);
+  ctx.lineTo(W - m, m + len);
+  ctx.stroke();
+
+  // Bottom-left
+  ctx.beginPath();
+  ctx.moveTo(m, H - m - len);
+  ctx.lineTo(m, H - m);
+  ctx.lineTo(m + len, H - m);
+  ctx.stroke();
+
+  // Bottom-right
+  ctx.beginPath();
+  ctx.moveTo(W - m - len, H - m);
+  ctx.lineTo(W - m, H - m);
+  ctx.lineTo(W - m, H - m - len);
+  ctx.stroke();
+}
+
 async function renderSheetPageCanvas(params: {
   classroom: Classroom;
   assessment: Assessment;
-  slotNumber: number;
+  slotNumber: number | null;
   studentName?: string;
   pageIndex: number;
   totalPages: number;
   includeQr: boolean;
+  includeRubricSummary?: boolean;
   simulatedHandwriting?: string;
 }): Promise<HTMLCanvasElement> {
   // Crisp A4 proportion (~150 DPI for fast browser generation & sharp QR scan)
@@ -83,15 +119,16 @@ async function renderSheetPageCanvas(params: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable.");
 
-  const fontStack = '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+  const fontStack = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 
   // White paper background
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
 
-  // Outer page guide border
+  // Scan alignment corner fiducials + subtle outer guide border
+  drawCornerFiducials(ctx, W, H);
   ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.5;
   ctx.strokeRect(48, 48, W - 96, H - 96);
 
   // Top PII header zone (matches DEFAULT_QR_MASK_REGION: x=0.04, y=0.03, w=0.66, h=0.125)
@@ -109,34 +146,41 @@ async function renderSheetPageCanvas(params: {
   ctx.setLineDash([]);
 
   ctx.fillStyle = "#475569";
-  ctx.font = `600 18px ${fontStack}`;
+  ctx.font = `600 17px ${fontStack}`;
   ctx.fillText(
-    "개인정보 기입란 (스캔 시 브라우저에서 자동 마스킹되는 영역)",
+    "개인정보 기입란 (스캔 시 교사 브라우저에서 자동 마스킹되는 구역)",
     piiX + 18,
-    piiY + 34
+    piiY + 32
   );
 
   ctx.fillStyle = "#0f172a";
-  ctx.font = `700 28px ${fontStack}`;
+  ctx.font = `700 27px ${fontStack}`;
   const headerInfo = `${params.classroom.grade} ${params.classroom.className}  |  ${params.classroom.subject}`;
-  ctx.fillText(headerInfo, piiX + 18, piiY + 84);
+  ctx.fillText(headerInfo, piiX + 18, piiY + 82);
 
-  ctx.font = `600 28px ${fontStack}`;
-  const nameDisplay = params.studentName
-    ? `${params.slotNumber}번  ${params.studentName}`
-    : `번호: ${params.slotNumber}번      이름: ___________________`;
-  ctx.fillText(nameDisplay, piiX + 18, piiY + 144);
+  ctx.font = `600 27px ${fontStack}`;
+  const nameDisplay =
+    params.slotNumber !== null
+      ? params.studentName
+        ? `${params.slotNumber}번   ${params.studentName}`
+        : `번호: ${params.slotNumber}번      이름: ___________________`
+      : "번호: ______번      이름: ___________________";
+  ctx.fillText(nameDisplay, piiX + 18, piiY + 142);
 
   ctx.fillStyle = "#64748b";
-  ctx.font = `500 18px ${fontStack}`;
+  ctx.font = `500 17px ${fontStack}`;
+  const slotBadge =
+    params.slotNumber !== null
+      ? `익명 식별 부호: STU_${String(params.slotNumber).padStart(2, "0")}`
+      : "공용 답안지 (상단 학번 인식/고정분할용)";
   ctx.fillText(
-    `익명 식별 부호: STU_${String(params.slotNumber).padStart(2, "0")}  (${params.pageIndex}/${params.totalPages}쪽)`,
+    `${slotBadge}   (${params.pageIndex}/${params.totalPages}쪽)`,
     piiX + 18,
-    piiY + 190
+    piiY + 188
   );
 
   // Top-right QR block (outside masking zone so QR remains readable or scanned before masking)
-  if (params.includeQr) {
+  if (params.includeQr && params.slotNumber !== null) {
     const qrPayload = encodeQrPayload({
       assessmentId: params.assessment.id,
       slotNumber: params.slotNumber,
@@ -153,49 +197,69 @@ async function renderSheetPageCanvas(params: {
     ctx.drawImage(qrCanvas, qrX, qrY, 210, 210);
     ctx.fillStyle = "#334155";
     ctx.font = `600 16px ${fontStack}`;
-    ctx.fillText(`QR 자동분할 #${params.slotNumber}-${params.pageIndex}`, qrX + 16, qrY + 230);
+    ctx.fillText(`QR 자동분할 #${params.slotNumber}-${params.pageIndex}`, qrX + 12, qrY + 230);
     qrCanvas.width = 0;
     qrCanvas.height = 0;
+  } else {
+    // Score stamp box for non-QR/blank sheets
+    const boxX = W - 275;
+    const boxY = piiY;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(boxX, boxY, 210, piiH);
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(boxX, boxY, 210, piiH);
+    ctx.fillStyle = "#475569";
+    ctx.font = `600 17px ${fontStack}`;
+    ctx.fillText("채점 확인란", boxX + 60, boxY + 36);
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = `700 32px ${fontStack}`;
+    ctx.fillText(`/ ${params.assessment.rubric.totalMaxScore}점`, boxX + 94, boxY + 148);
   }
 
-  // Assessment title & privacy reminder banner
+  // Assessment title (wrapped cleanly)
   let cursorY = piiY + piiH + 46;
   ctx.fillStyle = "#0f172a";
-  ctx.font = `700 32px ${fontStack}`;
-  ctx.fillText(params.assessment.title, 68, cursorY);
-  cursorY += 36;
+  ctx.font = `700 30px ${fontStack}`;
+  const titleLines = wrapKoreanLines(ctx, params.assessment.title, W - 140);
+  for (const line of titleLines.slice(0, 2)) {
+    ctx.fillText(line, 68, cursorY);
+    cursorY += 38;
+  }
 
-  ctx.fillStyle = "#475569";
-  ctx.font = `500 20px ${fontStack}`;
-  ctx.fillText(
-    `성취기준: [${params.assessment.achievementStandardCode}] ${params.assessment.achievementStandardText}`.slice(
-      0,
-      68
-    ),
-    68,
-    cursorY
-  );
-  cursorY += 34;
+  // Wrapped achievement standard (no harsh 68-char truncation!)
+  if (params.assessment.achievementStandardCode || params.assessment.achievementStandardText) {
+    ctx.fillStyle = "#475569";
+    ctx.font = `500 19px ${fontStack}`;
+    const stdFull = `성취기준: ${params.assessment.achievementStandardCode} ${params.assessment.achievementStandardText}`.trim();
+    const stdLines = wrapKoreanLines(ctx, stdFull, W - 140);
+    for (const line of stdLines.slice(0, 2)) {
+      ctx.fillText(line, 68, cursorY);
+      cursorY += 27;
+    }
+    cursorY += 8;
+  }
 
   // Privacy notice banner
   ctx.fillStyle = "#eff6ff";
-  ctx.fillRect(68, cursorY, W - 136, 44);
+  ctx.fillRect(68, cursorY, W - 136, 42);
   ctx.strokeStyle = "#bfdbfe";
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(68, cursorY, W - 136, 44);
+  ctx.strokeRect(68, cursorY, W - 136, 42);
   ctx.fillStyle = "#1d4ed8";
-  ctx.font = `600 19px ${fontStack}`;
+  ctx.font = `600 18px ${fontStack}`;
   ctx.fillText(
     "※ 개인정보 보호 안내: 아래 답안 본문에는 본인이나 친구의 실명을 적지 마세요.",
     86,
-    cursorY + 29
+    cursorY + 28
   );
-  cursorY += 68;
+  cursorY += 62;
 
   // Prompt question box (on page 1)
   if (params.pageIndex === 1) {
+    ctx.font = `500 20px ${fontStack}`;
     const promptLines = wrapKoreanLines(ctx, params.assessment.promptQuestion, W - 180);
-    const boxHeight = Math.max(110, promptLines.length * 32 + 50);
+    const boxHeight = Math.max(96, promptLines.length * 30 + 48);
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(68, cursorY, W - 136, boxHeight);
     ctx.strokeStyle = "#cbd5e1";
@@ -203,26 +267,58 @@ async function renderSheetPageCanvas(params: {
     ctx.strokeRect(68, cursorY, W - 136, boxHeight);
 
     ctx.fillStyle = "#0f172a";
-    ctx.font = `700 21px ${fontStack}`;
-    ctx.fillText("[평가 문항]", 88, cursorY + 34);
+    ctx.font = `700 20px ${fontStack}`;
+    ctx.fillText("[평가 문항]", 88, cursorY + 32);
 
-    ctx.font = `500 21px ${fontStack}`;
-    let lineY = cursorY + 68;
+    ctx.font = `500 20px ${fontStack}`;
+    let lineY = cursorY + 64;
     for (const line of promptLines) {
       ctx.fillText(line, 88, lineY);
-      lineY += 32;
+      lineY += 30;
     }
-    cursorY += boxHeight + 36;
+    cursorY += boxHeight + 22;
+
+    // Optional compact rubric summary table printed on sheet
+    if (params.includeRubricSummary && params.assessment.rubric.criteria.length > 0) {
+      const criteria = params.assessment.rubric.criteria.slice(0, 4);
+      const rowH = 30;
+      const rubH = 40 + criteria.length * rowH;
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(68, cursorY, W - 136, rubH);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(68, cursorY, W - 136, rubH);
+
+      ctx.fillStyle = "#1e293b";
+      ctx.font = `700 18px ${fontStack}`;
+      ctx.fillText(
+        `[채점 기준 요약 — 총 ${params.assessment.rubric.totalMaxScore}점]`,
+        86,
+        cursorY + 26
+      );
+
+      ctx.font = `500 17px ${fontStack}`;
+      criteria.forEach((c, idx) => {
+        const ry = cursorY + 56 + idx * rowH;
+        const topDesc = c.levels[0]?.description ?? "";
+        const summary = `${idx + 1}. ${c.title} (${c.maxScore}점) — ${topDesc}`.slice(0, 62);
+        ctx.fillStyle = "#334155";
+        ctx.fillText(summary, 86, ry);
+      });
+      cursorY += rubH + 24;
+    } else {
+      cursorY += 10;
+    }
   }
 
   // Answer writing lines
   ctx.fillStyle = "#334155";
-  ctx.font = `700 21px ${fontStack}`;
+  ctx.font = `700 20px ${fontStack}`;
   ctx.fillText("[서·논술형 답안 작성란]", 68, cursorY);
-  cursorY += 22;
+  cursorY += 18;
 
-  const lineSpacing = 54;
-  const maxLineY = H - 100;
+  const lineSpacing = 52;
+  const maxLineY = H - 106;
   const lineStartY = cursorY + 34;
 
   ctx.strokeStyle = "#cbd5e1";
@@ -237,9 +333,9 @@ async function renderSheetPageCanvas(params: {
   // Optional simulated handwriting for sample test PDF generation
   if (params.simulatedHandwriting) {
     ctx.fillStyle = "#1e293b";
-    ctx.font = `italic 500 25px ${fontStack}`;
+    ctx.font = `italic 500 24px ${fontStack}`;
     const hwLines = wrapKoreanLines(ctx, params.simulatedHandwriting, W - 180);
-    let y = lineStartY - 12;
+    let y = lineStartY - 11;
     for (const line of hwLines) {
       if (y > maxLineY - 10) break;
       ctx.fillText(line, 84, y);
@@ -247,12 +343,20 @@ async function renderSheetPageCanvas(params: {
     }
   }
 
+  // Clean footer
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = `500 15px ${fontStack}`;
+  ctx.fillText(
+    `All-in-One 수행평가 스튜디오  |  ${params.classroom.year}학년도 ${params.classroom.semester}학기  |  ${params.pageIndex} / ${params.totalPages}쪽`,
+    68,
+    H - 64
+  );
+
   return canvas;
 }
 
 /**
- * Generates a printable multi-page A4 QR answer sheet PDF locally in the browser.
- * Includes every student slot (optionally with decrypted local student names printed on the header).
+ * Generates a printable multi-page A4 QR or blank answer sheet PDF locally in the browser.
  */
 export async function generateQrAnswerSheetPdf(params: {
   classroom: Classroom;
@@ -260,9 +364,37 @@ export async function generateQrAnswerSheetPdf(params: {
   rosterMap: RosterPlaintextMap | null;
   includeStudentNames: boolean;
   includeQr?: boolean;
+  includeRubricSummary?: boolean;
+  sheetMode?: "roster" | "blank";
+  blankCount?: number;
 }): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   const pagesPerStudent = Math.max(1, params.assessment.pagesPerStudent);
+  const sheetMode = params.sheetMode ?? "roster";
+
+  if (sheetMode === "blank") {
+    const count = Math.max(1, Math.min(60, params.blankCount ?? 5));
+    for (let i = 0; i < count; i += 1) {
+      for (let p = 1; p <= pagesPerStudent; p += 1) {
+        const canvas = await renderSheetPageCanvas({
+          classroom: params.classroom,
+          assessment: params.assessment,
+          slotNumber: null,
+          pageIndex: p,
+          totalPages: pagesPerStudent,
+          includeQr: false,
+          includeRubricSummary: params.includeRubricSummary,
+        });
+        const jpegUrl = canvas.toDataURL("image/jpeg", 0.9);
+        canvas.width = 0;
+        canvas.height = 0;
+        const jpegImage = await pdfDoc.embedJpg(jpegUrl);
+        const page = pdfDoc.addPage([595.28, 841.89]);
+        page.drawImage(jpegImage, { x: 0, y: 0, width: 595.28, height: 841.89 });
+      }
+    }
+    return pdfDoc.save();
+  }
 
   for (const slot of params.classroom.studentSlots) {
     const studentName = params.includeStudentNames
@@ -278,6 +410,7 @@ export async function generateQrAnswerSheetPdf(params: {
         pageIndex: p,
         totalPages: pagesPerStudent,
         includeQr: params.includeQr ?? true,
+        includeRubricSummary: params.includeRubricSummary,
       });
 
       const jpegUrl = canvas.toDataURL("image/jpeg", 0.9);
@@ -306,22 +439,42 @@ const SAMPLE_ANSWERS = [
   "일회용 플라스틱의 과잉 소비는 온실가스 배출과 토양·해양 오염을 동시에 가속한다. 이를 해결하려면 생산 단계에서 재질 단일화를 의무화하고, 소비 단계에서는 보증금제를 확대하여 회수율을 높여야 한다. 또한 청소년 대상 환경 실천 교육을 정규 교과와 연계해 지속 가능한 습관을 길러야 한다.",
 ];
 
+export interface SampleBatchScanBundle {
+  file: File;
+  /** True slot number rendered on each PDF page (used for demo header-crop simulation) */
+  pageHintSlotNumbers: number[];
+}
+
 /**
- * Generates a realistic synthetic batch-scanned class PDF (5 students) locally in the browser
- * so teachers/developers can immediately test QR auto-split, fixed-page split, and Canvas PII masking.
+ * Generates a realistic synthetic batch-scanned class PDF (up to 5 students) locally in the browser,
+ * supporting QR sheets, ordered standard sheets, and intentionally SHUFFLED standard sheets
+ * to test header-crop AI student-number recognition.
  */
-export async function generateSampleBatchScanPdf(params: {
+export async function generateSampleBatchScanBundle(params: {
   classroom: Classroom;
   assessment: Assessment;
   rosterMap: RosterPlaintextMap | null;
   includeQr: boolean;
-}): Promise<File> {
+  shuffled?: boolean;
+}): Promise<SampleBatchScanBundle> {
   const pdfDoc = await PDFDocument.create();
-  const sampleSlots = params.classroom.studentSlots.slice(0, 5);
+  const baseSlots = params.classroom.studentSlots.slice(0, 5);
+  // Deterministic non-sequential shuffle order (e.g., 3, 1, 5, 2, 4) so teachers immediately see reordering!
+  const shuffleOrder = [2, 0, 4, 1, 3];
+  const sampleSlots = params.shuffled
+    ? shuffleOrder
+        .filter((idx) => idx < baseSlots.length)
+        .map((idx) => baseSlots[idx])
+    : baseSlots;
+
+  const pageHintSlotNumbers: number[] = [];
 
   for (let i = 0; i < sampleSlots.length; i += 1) {
     const slot = sampleSlots[i];
+    pageHintSlotNumbers.push(slot.slotNumber);
     const studentName = params.rosterMap?.[slot.studentSlotId]?.name ?? `샘플학생${slot.slotNumber}`;
+    const answerIdx = (slot.slotNumber - 1) % SAMPLE_ANSWERS.length;
+
     const canvas = await renderSheetPageCanvas({
       classroom: params.classroom,
       assessment: params.assessment,
@@ -330,7 +483,7 @@ export async function generateSampleBatchScanPdf(params: {
       pageIndex: 1,
       totalPages: 1,
       includeQr: params.includeQr,
-      simulatedHandwriting: SAMPLE_ANSWERS[i % SAMPLE_ANSWERS.length],
+      simulatedHandwriting: SAMPLE_ANSWERS[Math.max(0, answerIdx)],
     });
 
     const jpegUrl = canvas.toDataURL("image/jpeg", 0.88);
@@ -350,6 +503,22 @@ export async function generateSampleBatchScanPdf(params: {
   const bytes = await pdfDoc.save();
   const filename = params.includeQr
     ? "sample_batch_scan_qr.pdf"
-    : "sample_batch_scan_standard.pdf";
-  return new File([bytes.buffer as ArrayBuffer], filename, { type: "application/pdf" });
+    : params.shuffled
+      ? "sample_batch_scan_shuffled_standard.pdf"
+      : "sample_batch_scan_standard.pdf";
+
+  return {
+    file: new File([bytes.buffer as ArrayBuffer], filename, { type: "application/pdf" }),
+    pageHintSlotNumbers,
+  };
+}
+
+export async function generateSampleBatchScanPdf(params: {
+  classroom: Classroom;
+  assessment: Assessment;
+  rosterMap: RosterPlaintextMap | null;
+  includeQr: boolean;
+}): Promise<File> {
+  const bundle = await generateSampleBatchScanBundle(params);
+  return bundle.file;
 }

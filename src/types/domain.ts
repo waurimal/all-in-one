@@ -102,6 +102,14 @@ export interface MaskRegion {
   height: number;
 }
 
+export interface HeaderDetectionInfo {
+  detectedSlotNumber: number | null;
+  extractedHeaderText: string;
+  matchedBy: "slot_number" | "local_name" | "unmatched";
+  confidence: "high" | "medium" | "low";
+  reason: string;
+}
+
 export interface ScannedPage {
   id: string;
   pageNumberInPdf: number;
@@ -116,6 +124,10 @@ export interface ScannedPage {
     pageIndex?: number;
     raw: string;
   };
+  /** Optional header-crop AI recognition result for non-QR sheets */
+  headerDetection?: HeaderDetectionInfo;
+  /** Internal demo-only hint for synthetic shuffled sample PDFs (ignored when real Gemini is active) */
+  demoHintSlotNumber?: number;
   assignedSlotId: string | null;
   pageOrderForStudent: number;
   maskRegion: MaskRegion;
@@ -167,6 +179,7 @@ export interface TeacherMemo {
   id: string;
   studentSlotId: string;
   content: string;
+  tags?: string[];
   createdAt: string;
 }
 

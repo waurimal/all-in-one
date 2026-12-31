@@ -115,6 +115,35 @@ function checkNominalEndingStyle(text: string): NeisWarning[] {
 }
 
 /**
+ * Deterministic 1-click helper to normalize common polite/narrative Korean sentence endings
+ * into NEIS nominal style (~함., ~음., ~임., ~됨., ~보임.).
+ */
+export function normalizeToNominalEnding(text: string): string {
+  return text
+    .replace(/하였습니다\./g, "함.")
+    .replace(/했습니다\./g, "함.")
+    .replace(/합니다\./g, "함.")
+    .replace(/했어요\./g, "함.")
+    .replace(/해요\./g, "함.")
+    .replace(/하였다\./g, "함.")
+    .replace(/했다\./g, "함.")
+    .replace(/한다\./g, "함.")
+    .replace(/되었습니다\./g, "됨.")
+    .replace(/됐습니다\./g, "됨.")
+    .replace(/됩니다\./g, "됨.")
+    .replace(/되었다\./g, "됨.")
+    .replace(/보였습니다\./g, "보임.")
+    .replace(/보입니다\./g, "보임.")
+    .replace(/보였다\./g, "보임.")
+    .replace(/보인다\./g, "보임.")
+    .replace(/있습니다\./g, "있음.")
+    .replace(/있었다\./g, "있음.")
+    .replace(/없습니다\./g, "없음.")
+    .replace(/입니다\./g, "임.")
+    .replace(/이다\./g, "임.");
+}
+
+/**
  * Deterministic NEIS validation engine (Rule-based, zero hallucination).
  */
 export function validateNeisRecord(
@@ -165,10 +194,114 @@ function getCharacterBigrams(text: string): Set<string> {
   return grams;
 }
 
+/**
+ * Finds overlapping multi-word Korean phrases (2~3 consecutive words) between two drafts
+ * to highlight copy-paste segments in the similarity matrix inspector.
+ */
+export function extractSharedPhrases(textA: string, textB: string, maxItems = 5): string[] {
+  const wordsA = textA
+    .replace(/[.,!?()[\]"'~]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  const wordsB = textB
+    .replace(/[.,!?()[\]"'~]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+
+  if (wordsA.length < 2 || wordsB.length < 2) return [];
+
+  const shinglesB = new Set<string>();
+  for (let i = 0; i < wordsB.length - 1; i += 1) {
+    shinglesB.add(`${wordsB[i]} ${wordsB[i + 1]}`);
+  }
+
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < wordsA.length - 1; i += 1) {
+    const phrase = `${wordsA[i]} ${wordsA[i + 1]}`;
+    if (shinglesB.has(phrase) && !seen.has(phrase)) {
+      seen.add(phrase);
+      found.push(phrase);
+      if (found.length >= maxItems) break;
+    }
+  }
+  return found;
+}
+
 export interface SimilarityAlert {
   studentSlotIdA: string;
   studentSlotIdB: string;
   similarity: number; // 0..1
+  sharedPhrases: string[];
+}
+
+export interface SimilarityMatrixResult {
+  studentIds: string[];
+  /** Symmetric matrix [i][j] in 0..1 (1 on diagonal) */
+  matrix: number[][];
+  alerts: SimilarityAlert[];
+  maxPairSimilarity: number;
+  averagePairSimilarity: number;
+}
+
+/**
+ * Computes full pairwise Jaccard similarity matrix across a class's student record drafts
+ * plus overlapping phrase hints and elevated pair alerts.
+ */
+export function computeClassSimilarityMatrix(
+  drafts: Array<{ studentSlotId: string; draftContent: string }>,
+  threshold = 0.52
+): SimilarityMatrixResult {
+  const n = drafts.length;
+  const studentIds = drafts.map((d) => d.studentSlotId);
+  const matrix: number[][] = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))
+  );
+  const gramCache = drafts.map((d) => getCharacterBigrams(d.draftContent));
+  const alerts: SimilarityAlert[] = [];
+
+  let pairSum = 0;
+  let pairCount = 0;
+  let maxPairSimilarity = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      const a = gramCache[i];
+      const b = gramCache[j];
+      let similarity = 0;
+      if (a.size > 0 && b.size > 0) {
+        let intersection = 0;
+        for (const g of a) {
+          if (b.has(g)) intersection += 1;
+        }
+        const union = a.size + b.size - intersection;
+        similarity = union === 0 ? 0 : Math.round((intersection / union) * 100) / 100;
+      }
+
+      matrix[i][j] = similarity;
+      matrix[j][i] = similarity;
+      pairSum += similarity;
+      pairCount += 1;
+      if (similarity > maxPairSimilarity) maxPairSimilarity = similarity;
+
+      if (similarity >= threshold) {
+        alerts.push({
+          studentSlotIdA: drafts[i].studentSlotId,
+          studentSlotIdB: drafts[j].studentSlotId,
+          similarity,
+          sharedPhrases: extractSharedPhrases(drafts[i].draftContent, drafts[j].draftContent),
+        });
+      }
+    }
+  }
+
+  return {
+    studentIds,
+    matrix,
+    alerts: alerts.sort((a, b) => b.similarity - a.similarity),
+    maxPairSimilarity,
+    averagePairSimilarity: pairCount > 0 ? Math.round((pairSum / pairCount) * 100) / 100 : 0,
+  };
 }
 
 /**
@@ -179,34 +312,5 @@ export function detectClassRecordSimilarity(
   drafts: Array<{ studentSlotId: string; draftContent: string }>,
   threshold = 0.52
 ): SimilarityAlert[] {
-  const alerts: SimilarityAlert[] = [];
-  const gramCache = drafts.map((d) => ({
-    id: d.studentSlotId,
-    grams: getCharacterBigrams(d.draftContent),
-  }));
-
-  for (let i = 0; i < gramCache.length; i += 1) {
-    for (let j = i + 1; j < gramCache.length; j += 1) {
-      const a = gramCache[i].grams;
-      const b = gramCache[j].grams;
-      if (a.size === 0 || b.size === 0) continue;
-
-      let intersection = 0;
-      for (const g of a) {
-        if (b.has(g)) intersection += 1;
-      }
-      const union = a.size + b.size - intersection;
-      const similarity = union === 0 ? 0 : intersection / union;
-
-      if (similarity >= threshold) {
-        alerts.push({
-          studentSlotIdA: gramCache[i].id,
-          studentSlotIdB: gramCache[j].id,
-          similarity: Math.round(similarity * 100) / 100,
-        });
-      }
-    }
-  }
-
-  return alerts.sort((a, b) => b.similarity - a.similarity);
+  return computeClassSimilarityMatrix(drafts, threshold).alerts;
 }

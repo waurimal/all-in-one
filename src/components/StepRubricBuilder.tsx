@@ -1,14 +1,32 @@
 "use client";
 
-import { useState } from "react";
-import { Download, FileText, Plus, Sparkles, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  BookOpenCheck,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type {
   Assessment,
   Classroom,
   RosterPlaintextMap,
   RubricCriterion,
   ScaleType,
+  SchoolLevel,
 } from "@/types/domain";
+import {
+  CURRICULUM_STANDARDS_2022,
+  getSubjectsForLevel,
+  searchCurriculumStandards,
+  type CurriculumStandard,
+} from "@/lib/curriculum/standards2022";
 import { generateQrAnswerSheetPdf } from "@/lib/pdf/qrSheetGenerator";
 
 interface StepRubricBuilderProps {
@@ -18,6 +36,13 @@ interface StepRubricBuilderProps {
   onUpdateAssessment: (next: Assessment) => void;
   onNext: () => void;
 }
+
+const LEVEL_LABELS: Record<SchoolLevel | "all", string> = {
+  all: "전체 학교급",
+  elementary: "초등학교",
+  middle: "중학교",
+  high: "고등학교",
+};
 
 export default function StepRubricBuilder({
   classroom,
@@ -29,8 +54,55 @@ export default function StepRubricBuilder({
   const [generatingRubric, setGeneratingRubric] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [includeStudentNamesOnPdf, setIncludeStudentNamesOnPdf] = useState(true);
+  const [includeRubricSummaryOnPdf, setIncludeRubricSummaryOnPdf] = useState(true);
+  const [sheetMode, setSheetMode] = useState<"roster" | "blank">("roster");
+  const [blankSheetCount, setBlankSheetCount] = useState(5);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // 2022 Revised Curriculum DB search state
+  const [stdBrowserOpen, setStdBrowserOpen] = useState(true);
+  const [stdLevelFilter, setStdLevelFilter] = useState<SchoolLevel | "all">(classroom.schoolLevel);
+  const [stdSubjectFilter, setStdSubjectFilter] = useState<string>("all");
+  const [stdQuery, setStdQuery] = useState("");
+  const [appliedStdCode, setAppliedStdCode] = useState<string | null>(null);
+
+  const availableSubjects = useMemo(() => {
+    return getSubjectsForLevel(stdLevelFilter === "all" ? undefined : stdLevelFilter);
+  }, [stdLevelFilter]);
+
+  const matchedStandards = useMemo(() => {
+    return searchCurriculumStandards({
+      query: stdQuery,
+      schoolLevel: stdLevelFilter,
+      subject: stdSubjectFilter,
+      limit: 12,
+    });
+  }, [stdQuery, stdLevelFilter, stdSubjectFilter]);
+
+  function handleApplyStandard(std: CurriculumStandard, includePrompt: boolean) {
+    onUpdateAssessment({
+      ...assessment,
+      achievementStandardCode: std.code,
+      achievementStandardText: std.text,
+      ...(includePrompt
+        ? {
+            promptQuestion: std.suggestedPrompt,
+            title:
+              assessment.title.trim().length === 0 || assessment.title.includes("수행평가")
+                ? `${std.subject} ${std.area} 서·논술형 수행평가`
+                : assessment.title,
+          }
+        : {}),
+    });
+    setAppliedStdCode(std.code);
+    setStatusMessage(
+      includePrompt
+        ? `2022 개정 성취기준 ${std.code}과 예시 서·논술형 문항을 함께 적용했습니다.`
+        : `2022 개정 성취기준 ${std.code}을 적용했습니다.`
+    );
+    setTimeout(() => setAppliedStdCode(null), 2000);
+  }
 
   async function handleGenerateAiRubric() {
     setGeneratingRubric(true);
@@ -81,18 +153,26 @@ export default function StepRubricBuilder({
         assessment,
         rosterMap,
         includeStudentNames: includeStudentNamesOnPdf,
-        includeQr: true,
+        includeQr: sheetMode === "roster",
+        includeRubricSummary: includeRubricSummaryOnPdf,
+        sheetMode,
+        blankCount: blankSheetCount,
       });
 
       const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${classroom.grade}_${classroom.className}_QR답안지.pdf`;
+      a.download =
+        sheetMode === "blank"
+          ? `${classroom.grade}_${classroom.className}_공용답안지_${blankSheetCount}매.pdf`
+          : `${classroom.grade}_${classroom.className}_QR답안지.pdf`;
       a.click();
       URL.revokeObjectURL(url);
       setStatusMessage(
-        `브라우저 로컬에서 ${classroom.studentSlots.length}명분 전용 QR 답안지 PDF를 생성했습니다.`
+        sheetMode === "blank"
+          ? `브라우저 로컬에서 공용 빈 답안지 ${blankSheetCount}명분 PDF를 생성했습니다.`
+          : `브라우저 로컬에서 ${classroom.studentSlots.length}명분 전용 QR 답안지 PDF를 생성했습니다.`
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "PDF 생성 중 오류가 발생했습니다.");
@@ -156,11 +236,181 @@ export default function StepRubricBuilder({
 
   return (
     <div className="space-y-6">
+      {/* 2022 Revised Curriculum Embedded Instant Search Drawer/Card */}
+      <section className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookOpenCheck className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                2022 개정 교육과정 성취기준 내장 검색 ({CURRICULUM_STANDARDS_2022.length}종)
+              </h2>
+              <p className="text-xs text-slate-500">
+                코드·과목·키워드(예: 플라스틱, 피타고라스, 조건부확률, 인공지능)로 검색해 성취기준과 서·논술형 예시 문항을 원클릭 적용하세요.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-expanded={stdBrowserOpen}
+            onClick={() => setStdBrowserOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100"
+          >
+            {stdBrowserOpen ? (
+              <>
+                접기 <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              </>
+            ) : (
+              <>
+                성취기준 검색 열기 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </div>
+
+        {stdBrowserOpen && (
+          <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[220px] flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <label htmlFor="std-search-input" className="visually-hidden">
+                  2022 개정 성취기준 검색
+                </label>
+                <input
+                  id="std-search-input"
+                  type="search"
+                  value={stdQuery}
+                  onChange={(e) => setStdQuery(e.target.value)}
+                  placeholder="성취기준 코드, 주제, 키워드 검색 (예: 환경, 이차함수, 사료, AI)..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2 pl-9 pr-3 text-xs focus:bg-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1" role="group" aria-label="학교급 필터">
+                {(["all", "elementary", "middle", "high"] as const).map((lv) => (
+                  <button
+                    key={lv}
+                    type="button"
+                    aria-pressed={stdLevelFilter === lv}
+                    onClick={() => {
+                      setStdLevelFilter(lv);
+                      setStdSubjectFilter("all");
+                    }}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      stdLevelFilter === lv
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {LEVEL_LABELS[lv]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Subject filter chips */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={stdSubjectFilter === "all"}
+                onClick={() => setStdSubjectFilter("all")}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  stdSubjectFilter === "all"
+                    ? "bg-slate-900 text-white"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                전체 교과
+              </button>
+              {availableSubjects.map((subj) => (
+                <button
+                  key={subj}
+                  type="button"
+                  aria-pressed={stdSubjectFilter === subj}
+                  onClick={() => setStdSubjectFilter(subj)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    stdSubjectFilter === subj
+                      ? "bg-blue-600 text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {subj}
+                </button>
+              ))}
+            </div>
+
+            {/* Matching results */}
+            {matchedStandards.length > 0 ? (
+              <ul className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+                {matchedStandards.map((std) => {
+                  const isCurrent = assessment.achievementStandardCode === std.code;
+                  const justApplied = appliedStdCode === std.code;
+                  return (
+                    <li
+                      key={std.code}
+                      className={`flex flex-col justify-between rounded-xl border p-3 text-xs transition ${
+                        isCurrent
+                          ? "border-indigo-400 bg-indigo-50/60"
+                          : "border-slate-200 bg-slate-50/40 hover:bg-white"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-900">
+                            {std.code}
+                          </span>
+                          <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {std.gradeBand} · {std.subject}
+                          </span>
+                          <span className="text-[10px] text-slate-500">{std.area}</span>
+                        </div>
+                        <p className="mt-1.5 leading-relaxed text-slate-800">{std.text}</p>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/60 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => handleApplyStandard(std, false)}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {justApplied ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-700">
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              적용됨
+                            </span>
+                          ) : (
+                            "성취기준 적용"
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleApplyStandard(std, true)}
+                          className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        >
+                          + 예시 문항 함께 적용
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="rounded-xl bg-slate-50 py-5 text-center text-xs text-slate-500">
+                검색 조건에 맞는 2022 개정 성취기준이 없습니다. 학교급 필터를 &ldquo;전체 학교급&rdquo;으로 변경하거나 다른 키워드로 검색해 보세요.
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Assessment definition */}
         <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <FileText className="h-5 w-5 text-blue-600" />
+            <FileText className="h-5 w-5 text-blue-600" aria-hidden="true" />
             평가 문항 및 성취기준
           </h2>
 
@@ -231,7 +481,7 @@ export default function StepRubricBuilder({
 
           <div>
             <label htmlFor="asm-prompt" className="block text-xs font-semibold text-slate-600">
-              서·논술형 평가 문항
+              서·논술형 평가 문항 (수식은 $...$ LaTeX 입력 지원)
             </label>
             <textarea
               id="asm-prompt"
@@ -250,37 +500,121 @@ export default function StepRubricBuilder({
             disabled={generatingRubric}
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
             {generatingRubric ? "AI 루브릭 생성 중..." : "AI로 채점기준표(루브릭) 초안 생성"}
           </button>
 
-          {/* Local QR Answer Sheet PDF Generator */}
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-            <h3 className="text-sm font-bold text-emerald-950">
-              전용 QR 답안지 PDF 로컬 출력 (Phase 1 포함)
-            </h3>
-            <p className="mt-1 text-xs text-emerald-800">
-              상단 이름란(자동 마스킹 구역)과 학생별 자동 분할 QR 코드가 포함된 A4 답안지를 브라우저에서 바로 생성합니다.
-            </p>
-            <label className="mt-2.5 flex items-center gap-2 text-xs text-emerald-950">
-              <input
-                type="checkbox"
-                checked={includeStudentNamesOnPdf}
-                onChange={(e) => setIncludeStudentNamesOnPdf(e.target.checked)}
-                className="accent-emerald-600"
-              />
-              복호화된 학생 이름을 답안지 상단 마스킹 영역에 미리 인쇄
-            </label>
+          {/* Local QR / Blank Answer Sheet PDF Generator */}
+          <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-emerald-950">
+                답안지 PDF 로컬 출력 (QR 개별형 · 공용 빈 양식)
+              </h3>
+              <p className="mt-1 text-xs text-emerald-800">
+                스캔 정렬 코너 마커, 상단 자동 마스킹 구역, 성취기준 줄바꿈이 적용된 A4 PDF를 브라우저에서 바로 생성합니다.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                aria-pressed={sheetMode === "roster"}
+                onClick={() => setSheetMode("roster")}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  sheetMode === "roster"
+                    ? "bg-emerald-700 text-white"
+                    : "border border-emerald-200 bg-white text-emerald-900"
+                }`}
+              >
+                학생별 QR 답안지
+              </button>
+              <button
+                type="button"
+                aria-pressed={sheetMode === "blank"}
+                onClick={() => setSheetMode("blank")}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  sheetMode === "blank"
+                    ? "bg-emerald-700 text-white"
+                    : "border border-emerald-200 bg-white text-emerald-900"
+                }`}
+              >
+                공용 빈 답안지
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="flex flex-col gap-1 font-medium text-emerald-950">
+                학생당 쪽수
+                <select
+                  value={assessment.pagesPerStudent}
+                  onChange={(e) =>
+                    onUpdateAssessment({
+                      ...assessment,
+                      pagesPerStudent: Math.max(1, Number.parseInt(e.target.value, 10)),
+                    })
+                  }
+                  className="rounded-lg border border-emerald-200 bg-white px-2 py-1 text-xs font-semibold"
+                >
+                  <option value={1}>1쪽 (단면)</option>
+                  <option value={2}>2쪽 (양면/긴 논술)</option>
+                  <option value={3}>3쪽</option>
+                </select>
+              </label>
+
+              {sheetMode === "blank" && (
+                <label className="flex flex-col gap-1 font-medium text-emerald-950">
+                  공용 인쇄 매수
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={blankSheetCount}
+                    onChange={(e) =>
+                      setBlankSheetCount(
+                        Math.max(1, Math.min(60, Number.parseInt(e.target.value || "1", 10)))
+                      )
+                    }
+                    className="rounded-lg border border-emerald-200 bg-white px-2 py-1 text-xs font-semibold"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              {sheetMode === "roster" && (
+                <label className="flex items-center gap-2 text-xs text-emerald-950">
+                  <input
+                    type="checkbox"
+                    checked={includeStudentNamesOnPdf}
+                    onChange={(e) => setIncludeStudentNamesOnPdf(e.target.checked)}
+                    className="accent-emerald-600"
+                  />
+                  복호화된 학생 이름을 상단 마스킹 영역에 미리 인쇄
+                </label>
+              )}
+              <label className="flex items-center gap-2 text-xs text-emerald-950">
+                <input
+                  type="checkbox"
+                  checked={includeRubricSummaryOnPdf}
+                  onChange={(e) => setIncludeRubricSummaryOnPdf(e.target.checked)}
+                  className="accent-emerald-600"
+                />
+                답안지 1쪽에 채점 기준표(루브릭) 요약 함께 인쇄
+              </label>
+            </div>
+
             <button
               type="button"
               onClick={handleDownloadQrPdf}
               disabled={generatingPdf}
-              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" aria-hidden="true" />
               {generatingPdf
                 ? "PDF 생성 중..."
-                : `전용 QR 답안지 PDF 다운로드 (${classroom.studentSlots.length}명분)`}
+                : sheetMode === "blank"
+                  ? `공용 빈 답안지 PDF 다운로드 (${blankSheetCount}명분)`
+                  : `전용 QR 답안지 PDF 다운로드 (${classroom.studentSlots.length}명분)`}
             </button>
           </div>
         </section>
@@ -301,7 +635,7 @@ export default function StepRubricBuilder({
               onClick={addCriterion}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               요소 추가
             </button>
           </div>
@@ -358,7 +692,7 @@ export default function StepRubricBuilder({
                     aria-label={`평가 요소 ${idx + 1} 삭제`}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 

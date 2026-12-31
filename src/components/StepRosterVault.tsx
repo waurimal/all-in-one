@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Lock, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Lock, Plus, ShieldCheck, StickyNote, Trash2, Users } from "lucide-react";
 import type {
   Classroom,
   RosterPlaintextMap,
@@ -13,6 +13,7 @@ import {
   pseudonymizeText,
   resolveDisplayName,
 } from "@/lib/crypto/rosterVault";
+import { QUICK_MEMO_TAGS } from "./QuickMemoSheet";
 
 interface StepRosterVaultProps {
   classroom: Classroom;
@@ -22,6 +23,7 @@ interface StepRosterVaultProps {
   onAddMemo: (memo: TeacherMemo) => void;
   onDeleteMemo: (memoId: string) => void;
   onOpenVaultDialog: () => void;
+  onOpenQuickMemo: () => void;
   onNext: () => void;
 }
 
@@ -33,6 +35,7 @@ export default function StepRosterVault({
   onAddMemo,
   onDeleteMemo,
   onOpenVaultDialog,
+  onOpenQuickMemo,
   onNext,
 }: StepRosterVaultProps) {
   const initialPaste = classroom.studentSlots
@@ -43,6 +46,8 @@ export default function StepRosterVault({
   const [selectedSlotId, setSelectedSlotId] = useState(
     classroom.studentSlots[0]?.studentSlotId ?? "STU_01"
   );
+  const [memoFilterSlot, setMemoFilterSlot] = useState<string>("all");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [memoText, setMemoText] = useState("");
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
@@ -60,19 +65,27 @@ export default function StepRosterVault({
     );
   }
 
-  function handleSaveMemo(e: React.FormEvent) {
-    e.preventDefault();
+  function submitMemo() {
     const trimmed = memoText.trim();
-    if (!trimmed) return;
-    // Strip accidental real names before saving memo to cloud-safe structure
-    const safeContent = rosterMap ? pseudonymizeText(trimmed, rosterMap) : trimmed;
+    if (!trimmed && selectedTags.length === 0) return;
+    const rawText =
+      trimmed ||
+      `수업 활동 중 ${selectedTags.join(", ")} 역량이 돋보임.`;
+    const safeContent = rosterMap ? pseudonymizeText(rawText, rosterMap) : rawText;
     onAddMemo({
       id: `memo_${Date.now()}`,
       studentSlotId: selectedSlotId,
       content: safeContent,
+      tags: selectedTags.length > 0 ? [...selectedTags] : undefined,
       createdAt: new Date().toISOString(),
     });
     setMemoText("");
+    setSelectedTags([]);
+  }
+
+  function handleSaveMemo(e: React.FormEvent) {
+    e.preventDefault();
+    submitMemo();
   }
 
   function handleMemoKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -82,18 +95,14 @@ export default function StepRosterVault({
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (memoText.trim()) {
-        const safeContent = rosterMap ? pseudonymizeText(memoText.trim(), rosterMap) : memoText.trim();
-        onAddMemo({
-          id: `memo_${Date.now()}`,
-          studentSlotId: selectedSlotId,
-          content: safeContent,
-          createdAt: new Date().toISOString(),
-        });
-        setMemoText("");
-      }
+      submitMemo();
     }
   }
+
+  const visibleMemos =
+    memoFilterSlot === "all"
+      ? memos
+      : memos.filter((m) => m.studentSlotId === memoFilterSlot);
 
   const schoolLevels: Array<{ value: SchoolLevel; label: string; desc: string }> = [
     { value: "elementary", label: "초등학교", desc: "과정중심·서술형 교과발달" },
@@ -105,7 +114,7 @@ export default function StepRosterVault({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-4">
         <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" />
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-600" aria-hidden="true" />
           <div className="text-sm text-blue-950">
             <p className="font-semibold">
               Zero-Knowledge 보안 상태:{" "}
@@ -125,7 +134,7 @@ export default function StepRosterVault({
           onClick={onOpenVaultDialog}
           className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
         >
-          <Lock className="h-3.5 w-3.5" />
+          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
           보안 금고 설정
         </button>
       </div>
@@ -134,7 +143,7 @@ export default function StepRosterVault({
         {/* Left: Classroom meta & roster paste */}
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <Users className="h-5 w-5 text-blue-600" />
+            <Users className="h-5 w-5 text-blue-600" aria-hidden="true" />
             학급 기본 정보 & 명렬표 부호화
           </h2>
 
@@ -241,12 +250,13 @@ export default function StepRosterVault({
             <p className="mt-0.5 text-xs text-slate-500">
               서버와 AI에는 우측 익명 부호만 전송됩니다.
             </p>
-            <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-slate-200">
+            <div className="mt-3 max-h-44 overflow-y-auto rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs">
+                <caption className="visually-hidden">학생 실명과 익명 부호 매핑 표</caption>
                 <thead className="sticky top-0 bg-slate-50 text-slate-500">
                   <tr>
-                    <th className="px-3 py-2">로컬 표시(교사 전용)</th>
-                    <th className="px-3 py-2">클라우드/AI 부호</th>
+                    <th scope="col" className="px-3 py-2">로컬 표시(교사 전용)</th>
+                    <th scope="col" className="px-3 py-2">클라우드/AI 부호</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -266,7 +276,17 @@ export default function StepRosterVault({
           </div>
 
           <div className="border-t border-slate-100 pt-4">
-            <h3 className="text-sm font-bold text-slate-900">수시 관찰 메모 (학생부 초안 자동 연계)</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">수시 관찰 메모 ({memos.length}건)</h3>
+              <button
+                type="button"
+                onClick={onOpenQuickMemo}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-100"
+              >
+                <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                모바일 빠른 입력 열기
+              </button>
+            </div>
             <p className="mt-0.5 text-xs text-slate-500">
               메모 속 학생 이름은 저장 시 자동으로 익명 부호로 치환됩니다.
             </p>
@@ -287,6 +307,31 @@ export default function StepRosterVault({
                 ))}
               </select>
 
+              <div className="flex flex-wrap gap-1">
+                {QUICK_MEMO_TAGS.slice(0, 6).map((tag) => {
+                  const active = selectedTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setSelectedTags((prev) =>
+                          prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+                        )
+                      }
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                        active
+                          ? "bg-amber-200 text-amber-950"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+              </div>
+
               <label htmlFor="memo-content" className="block text-xs font-medium text-slate-600">
                 관찰 내용 (Enter로 저장, Shift+Enter 줄바꿈)
               </label>
@@ -305,13 +350,33 @@ export default function StepRosterVault({
                   aria-label="관찰 메모 추가"
                   className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-3 text-white hover:bg-blue-700"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </form>
 
-            <ul className="mt-3 max-h-40 space-y-2 overflow-y-auto">
-              {memos.map((m) => {
+            {/* Student filter for memo list */}
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <label htmlFor="memo-filter" className="text-[11px] font-semibold text-slate-500">
+                메모 보기 필터
+              </label>
+              <select
+                id="memo-filter"
+                value={memoFilterSlot}
+                onChange={(e) => setMemoFilterSlot(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium"
+              >
+                <option value="all">전체 학생 ({memos.length})</option>
+                {classroom.studentSlots.map((slot) => (
+                  <option key={slot.studentSlotId} value={slot.studentSlotId}>
+                    {resolveDisplayName(slot, rosterMap)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <ul className="mt-2 max-h-44 space-y-2 overflow-y-auto">
+              {visibleMemos.map((m) => {
                 const slot = classroom.studentSlots.find((s) => s.studentSlotId === m.studentSlotId);
                 return (
                   <li
@@ -319,9 +384,19 @@ export default function StepRosterVault({
                     className="flex items-start justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
                   >
                     <div>
-                      <span className="font-semibold text-blue-700">
-                        {slot ? resolveDisplayName(slot, rosterMap) : m.studentSlotId}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-blue-700">
+                          {slot ? resolveDisplayName(slot, rosterMap) : m.studentSlotId}
+                        </span>
+                        {m.tags?.map((t) => (
+                          <span
+                            key={t}
+                            className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-semibold text-amber-900"
+                          >
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
                       <p className="mt-0.5 text-slate-700">{m.content}</p>
                     </div>
                     <button
@@ -330,7 +405,7 @@ export default function StepRosterVault({
                       aria-label="메모 삭제"
                       className="text-slate-400 hover:text-red-600"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </li>
                 );
