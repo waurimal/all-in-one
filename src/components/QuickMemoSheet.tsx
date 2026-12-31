@@ -41,6 +41,18 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
+function formatMemoTimestampKst(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const kst = new Date(ms + 9 * 60 * 60 * 1000);
+  const y = kst.getUTCFullYear();
+  const m = String(kst.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(kst.getUTCDate()).padStart(2, "0");
+  const hh = String(kst.getUTCHours()).padStart(2, "0");
+  const mm = String(kst.getUTCMinutes()).padStart(2, "0");
+  return `${y}.${m}.${d} ${hh}:${mm}`;
+}
+
 export default function QuickMemoSheet({
   open,
   onClose,
@@ -440,7 +452,7 @@ export default function QuickMemoSheet({
                       )}
                       <p className="text-slate-800">{m.content}</p>
                       <span className="block text-[10px] text-slate-400">
-                        {new Date(m.createdAt).toLocaleString("ko-KR")}
+                        {formatMemoTimestampKst(m.createdAt)}
                       </span>
                     </div>
                     <button

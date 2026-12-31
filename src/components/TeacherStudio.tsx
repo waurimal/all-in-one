@@ -70,7 +70,7 @@ const STEPS = [
 ] as const;
 
 export default function TeacherStudio() {
-  const initial = createDemoWorkspace();
+  const [initial] = useState(() => createDemoWorkspace());
 
   const [step, setStep] = useState<number>(1);
   const [classroom, setClassroom] = useState<Classroom>(initial.classroom);

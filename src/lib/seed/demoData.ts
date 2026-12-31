@@ -97,7 +97,7 @@ export function createDemoWorkspace(): {
     splitMode: "qr",
     pagesPerStudent: 1,
     status: "draft",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 3).toISOString(),
+    createdAt: "2026-04-12T05:30:00.000Z",
     rubric: {
       totalMaxScore: 10,
       modelAnswer:
@@ -192,7 +192,7 @@ export function createDemoWorkspace(): {
     splitMode: "qr",
     pagesPerStudent: 1,
     status: "completed",
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 25).toISOString(),
+    createdAt: "2026-03-20T02:15:00.000Z",
     rubric: {
       totalMaxScore: 10,
       modelAnswer:
@@ -279,7 +279,7 @@ export function createDemoWorkspace(): {
         needsTeacherReview: false,
         reviewReason: "",
         teacherConfirmed: true,
-        gradedAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 20).toISOString(),
+        gradedAt: "2026-03-25T06:00:00.000Z",
       },
     };
   });
@@ -290,14 +290,14 @@ export function createDemoWorkspace(): {
       studentSlotId: slots[0]?.studentSlotId ?? "C03_STU_01",
       content: "모둠 토의에서 급식실 텀블러 캠페인 사례를 조사해 발표하며 적극적으로 의견을 조율함.",
       tags: ["모둠협력", "발표우수"],
-      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
+      createdAt: "2026-04-13T04:20:00.000Z",
     },
     {
       id: "memo_2",
       studentSlotId: slots[2]?.studentSlotId ?? "C03_STU_03",
       content: "환경 관련 시사 기사를 스스로 스크랩해 와서 기업 포장재 규제 사례를 심화 탐구함.",
       tags: ["심화탐구", "자기주도"],
-      createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
+      createdAt: "2026-04-14T05:10:00.000Z",
     },
   ];
 
