@@ -24,7 +24,7 @@ import type {
 import {
   CURRICULUM_STANDARDS_2022,
   getSubjectsForLevel,
-  searchCurriculumStandards,
+  searchCurriculumStandardsSmart,
   type CurriculumStandard,
 } from "@/lib/curriculum/standards2022";
 import { generateQrAnswerSheetPdf } from "@/lib/pdf/qrSheetGenerator";
@@ -71,7 +71,8 @@ export default function StepRubricBuilder({
     return getSubjectsForLevel(stdLevelFilter === "all" ? undefined : stdLevelFilter);
   }, [stdLevelFilter]);
 
-  // Sync 2022 curriculum browser filters automatically when classroom schoolLevel or subject changes
+  // Sync 2022 curriculum browser filters automatically when classroom schoolLevel/subject
+  // OR active assessment changes (e.g. clicking "+ 새 수행평가 추가")
   useEffect(() => {
     setStdLevelFilter(classroom.schoolLevel);
     const levelSubjects = getSubjectsForLevel(classroom.schoolLevel);
@@ -80,14 +81,17 @@ export default function StepRubricBuilder({
     } else {
       setStdSubjectFilter("all");
     }
-  }, [classroom.schoolLevel, classroom.subject]);
+    setStdBrowserOpen(true);
+    setStdQuery("");
+    setAppliedStdCode(null);
+  }, [classroom.schoolLevel, classroom.subject, assessment.id]);
 
-  const matchedStandards = useMemo(() => {
-    return searchCurriculumStandards({
+  const { items: matchedStandards, expandedScope } = useMemo(() => {
+    return searchCurriculumStandardsSmart({
       query: stdQuery,
       schoolLevel: stdLevelFilter,
       subject: stdSubjectFilter,
-      limit: 12,
+      limit: 30,
     });
   }, [stdQuery, stdLevelFilter, stdSubjectFilter]);
 
@@ -254,10 +258,11 @@ export default function StepRubricBuilder({
             <BookOpenCheck className="h-5 w-5 text-indigo-600" aria-hidden="true" />
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                2022 개정 교육과정 성취기준 내장 검색 ({CURRICULUM_STANDARDS_2022.length}종)
+                2022 개정 교육과정 성취기준 내장 검색 (총 {CURRICULUM_STANDARDS_2022.length}종 · 현재{" "}
+                {matchedStandards.length}건 표시)
               </h2>
               <p className="text-xs text-slate-500">
-                코드·과목·키워드(예: 플라스틱, 피타고라스, 조건부확률, 인공지능)로 검색해 성취기준과 서·논술형 예시 문항을 원클릭 적용하세요.
+                코드·과목·약어(예: 통사, 확통, 사문, 피타고라스, 인공지능)로 검색하면 띄어쓰기 없이도 찾아 성취기준과 예시 문항을 원클릭 적용합니다.
               </p>
             </div>
           </div>
@@ -295,10 +300,24 @@ export default function StepRubricBuilder({
                   type="search"
                   value={stdQuery}
                   onChange={(e) => setStdQuery(e.target.value)}
-                  placeholder="성취기준 코드, 주제, 키워드 검색 (예: 환경, 이차함수, 사료, AI)..."
+                  placeholder="성취기준 코드, 교과/약어, 키워드 검색 (예: 환경, 이차함수, 확통, 사문, AI)..."
                   className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2 pl-9 pr-3 text-xs focus:bg-white"
                 />
               </div>
+
+              {(stdQuery || stdSubjectFilter !== "all" || stdLevelFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStdQuery("");
+                    setStdLevelFilter("all");
+                    setStdSubjectFilter("all");
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  필터 초기화
+                </button>
+              )}
 
               <div className="flex flex-wrap gap-1" role="group" aria-label="학교급 필터">
                 {(["all", "elementary", "middle", "high"] as const).map((lv) => (
@@ -353,9 +372,40 @@ export default function StepRubricBuilder({
               ))}
             </div>
 
+            {/* Inline apply feedback & automatic search scope expansion notice */}
+            {appliedStdCode && (
+              <p
+                role="status"
+                aria-live="polite"
+                className="rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800"
+              >
+                ✓ 성취기준 {appliedStdCode}이 현재 수행평가({assessment.title})에 즉시 반영되었습니다.
+              </p>
+            )}
+
+            {expandedScope !== "exact" && matchedStandards.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
+                <span>
+                  {expandedScope === "all_subjects"
+                    ? `선택된 과목('${stdSubjectFilter}')에 일치 항목이 없어 '${LEVEL_LABELS[stdLevelFilter]} 전체 교과'로 자동 확장해 ${matchedStandards.length}건을 찾았습니다.`
+                    : `현재 필터에 일치 항목이 없어 '전체 학교급·전체 교과'로 자동 확장해 ${matchedStandards.length}건을 찾았습니다.`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (expandedScope === "all_levels") setStdLevelFilter("all");
+                    setStdSubjectFilter("all");
+                  }}
+                  className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                >
+                  전체 필터로 고정
+                </button>
+              </div>
+            )}
+
             {/* Matching results */}
             {matchedStandards.length > 0 ? (
-              <ul className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+              <ul className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
                 {matchedStandards.map((std) => {
                   const isCurrent = assessment.achievementStandardCode === std.code;
                   const justApplied = appliedStdCode === std.code;

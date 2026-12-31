@@ -42,8 +42,8 @@
 ## 2. 완료된 Phase 2 고도화 기능 (1~5 전체 완료)
 
 1. **2022 개정 교육과정 성취기준 내장 DB 및 자동 검색 (`src/lib/curriculum/standards2022.ts`, `src/components/StepRubricBuilder.tsx`)**
-   - 초·중·고 핵심 교과 46종 성취기준(코드·교과·영역·키워드·서·논술형 예시 문항) 내장
-   - 학교급/교과 필터 및 코드·개념어 실시간 검색, 원클릭 성취기준·예시 문항 동시 적용
+   - 1단계 초·중·고 전 교과(61개 학교급×교과 조합 100% 커버, 83종) 성취기준 및 서·논술형 예시 문항 내장
+   - 띄어쓰기 무시·교과 약어(`통사·통과·확통·사문·기가·창체` 등)·자동 검색 범위 확장(과목 내 0건 시 학교급 전체 → 전체 학교급 자동 확장), 새 수행평가 추가 시 검색 상태 초기화 및 즉시 적용 피드백 지원
 2. **일반 답안지 상단 이름/학번 크롭 보조 인식 + 드래그 마스킹 영역 편집 (`src/components/InteractiveMaskEditor.tsx`, `src/app/api/ai/detect-header/route.ts`, `src/lib/pdf/localScanEngine.ts`)**
    - 1쪽 미리보기 위 마우스·터치 드래그 및 키보드 좌표 슬라이더/프리셋으로 커스텀 마스킹 영역 지정
    - 상단 기입란만 경량 크롭(~15KB)해 Gemini Flash로 학번·텍스트 추출 후 **교사 브라우저 로컬에서 명렬표와 대조(명렬표 서버 미전송)**
@@ -65,7 +65,7 @@
 
 ## 3. 검증 현황
 
-- `npm test` (Vitest): **25/25 통과** (`schoolOptions.test.ts`, `rosterFileParser.test.ts`, `standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
+- `npm test` (Vitest): **26/26 통과** (`schoolOptions.test.ts`, `rosterFileParser.test.ts`, `standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
 - `npm run typecheck` (`tsc --noEmit`): **오류 0건**
 - `npm run build` (`next build`): **성공** (전체 10개 경로 빌드 완료, `xlsx` 온디맨드 동적 청크 분리)
 
