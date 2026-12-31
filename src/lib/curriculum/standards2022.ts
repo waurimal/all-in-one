@@ -17,6 +17,17 @@ export interface CurriculumStandard {
 export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
   // ==================== 초등학교 (elementary: 12개 교과) ====================
   {
+    code: "[4국01-03]",
+    schoolLevel: "elementary",
+    gradeBand: "초등 3~4학년",
+    subject: "국어",
+    area: "듣기·말하기(의사소통)",
+    text: "상대의 말에 귀 기울이며 배려하는 태도로 대화하고, 상황에 맞게 자신의 생각과 느낌을 효과적으로 의사소통한다.",
+    keywords: ["의사소통", "대화", "경청", "배려", "듣기", "말하기", "소통"],
+    suggestedPrompt:
+      "친구와 의견이 달랐던 상황을 하나 떠올려 보고, 상대를 배려하며 자신의 생각을 분명하게 전달하는 대화 내용을 대본 형식으로 써 봅시다.",
+  },
+  {
     code: "[4국03-01]",
     schoolLevel: "elementary",
     gradeBand: "초등 3~4학년",
@@ -45,7 +56,7 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
     subject: "국어",
     area: "듣기·말하기",
     text: "매체 자료를 활용하여 내용을 효과적으로 발표하고, 상대의 의견을 경청하며 토의·토론에 참여한다.",
-    keywords: ["발표", "토의", "토론", "경청", "매체 자료"],
+    keywords: ["의사소통", "소통", "발표", "토의", "토론", "경청", "매체 자료", "말하기"],
     suggestedPrompt:
       "학급 회의에서 다루고 싶은 주제를 하나 골라 자신의 의견과 그렇게 생각한 까닭, 친구의 다른 의견에 대한 생각을 정리해 봅시다.",
   },
@@ -100,7 +111,7 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
     subject: "사회",
     area: "정치와 민주주의",
     text: "일상생활에서 민주주의가 실현되는 사례를 찾아보고, 민주적 의사 결정 원리의 중요성을 설명한다.",
-    keywords: ["민주주의", "다수결", "대화", "타협", "의사 결정"],
+    keywords: ["민주주의", "다수결", "대화", "타협", "의사 결정", "의사소통", "소통"],
     suggestedPrompt:
       "학급에서 현장체험학습 장소를 정할 때 소수의 의견도 존중해야 하는 까닭을 민주적 의사 결정 원리(대화·타협·관용)와 연결하여 서술해 봅시다.",
   },
@@ -155,7 +166,7 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
     subject: "도덕",
     area: "사회·공동체와의 관계",
     text: "정보 통신 윤리의 중요성을 이해하고, 디지털 공간에서 타인을 존중하며 책임감 있게 소통하는 태도를 기른다.",
-    keywords: ["디지털 시민성", "정보 통신 윤리", "저작권", "사이버 폭력"],
+    keywords: ["디지털 시민성", "정보 통신 윤리", "저작권", "사이버 폭력", "의사소통", "소통"],
     suggestedPrompt:
       "온라인 대화방에서 친구의 사진을 허락 없이 올렸을 때 생길 수 있는 문제를 말하고, 디지털 공간에서 지켜야 할 예절 두 가지를 써 봅시다.",
   },
@@ -171,13 +182,24 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
       "우리 생활에서 인공지능이 편리하게 쓰이는 사례 한 가지와, 인공지능을 사용할 때 주의해야 할 점 한 가지를 근거를 들어 써 봅시다.",
   },
   {
+    code: "[4영01-02]",
+    schoolLevel: "elementary",
+    gradeBand: "초등 3~4학년",
+    subject: "영어",
+    area: "이해·표현(기초 의사소통)",
+    text: "일상생활과 친숙한 주제에 관한 기초적인 영어 표현을 듣고 이해하며, 간단한 어구와 문장으로 의사소통한다.",
+    keywords: ["초등 영어", "의사소통", "대화", "인사", "기초 표현", "말하기"],
+    suggestedPrompt:
+      "새로 전학 온 친구와 인사하고 좋아하는 음식이나 취미를 묻고 답하는 짧은 영어 대화문(4줄 이상)을 써 봅시다.",
+  },
+  {
     code: "[6영02-07]",
     schoolLevel: "elementary",
     gradeBand: "초등 5~6학년",
     subject: "영어",
-    area: "표현(쓰기)",
-    text: "구두로 익힌 어구나 문장을 활용하여 실물이나 그림, 일상생활을 설명하는 짧은 글을 쓸 수 있다.",
-    keywords: ["초등 영어", "짧은 글쓰기", "일상생활", "표현"],
+    area: "표현(의사소통·쓰기)",
+    text: "구두로 익힌 어구나 문장을 활용하여 실물이나 그림, 일상생활을 설명하는 짧은 글을 쓰고 의사소통할 수 있다.",
+    keywords: ["초등 영어", "의사소통", "짧은 글쓰기", "일상생활", "표현"],
     suggestedPrompt:
       "자신이 좋아하는 계절과 그 계절에 주로 하는 활동을 영어 문장 3~4문장으로 소개해 봅시다. (예: My favorite season is ...)",
   },
@@ -267,7 +289,7 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
     subject: "국어",
     area: "듣기·말하기",
     text: "토론에서 논제에 따라 타당한 근거를 구성하고 상대측 주장의 논리적 허점을 분석하여 반박한다.",
-    keywords: ["토론", "논제", "입론", "반박", "논리"],
+    keywords: ["의사소통", "토론", "논제", "입론", "반박", "논리", "말하기"],
     suggestedPrompt:
       "'중학교 시험에서 생성형 AI 도구의 보조 활용을 허용해야 한다'는 논제에 대해 찬성 또는 반대 입장의 입론과 상대측 반박 대응 논리를 서술하시오.",
   },
@@ -303,6 +325,17 @@ export const CURRICULUM_STANDARDS_2022: CurriculumStandard[] = [
     keywords: ["평균", "중앙값", "분산", "표준편차", "자료 해석"],
     suggestedPrompt:
       "A반과 B반의 수행평가 평균은 같지만 A반의 표준편차가 더 작을 때, 두 반 성적 분포의 차이를 해석하고 평균만으로 자료를 판단할 때의 한계를 서술하시오.",
+  },
+  {
+    code: "[9영01-04]",
+    schoolLevel: "middle",
+    gradeBand: "중학교 1~3학년",
+    subject: "영어",
+    area: "이해·표현(의사소통)",
+    text: "친숙한 일반적 주제에 관한 대화나 담화를 이해하고, 자신의 의견과 감정을 적절한 영어 표현으로 의사소통한다.",
+    keywords: ["중등 영어", "의사소통", "대화", "담화", "의견 표현"],
+    suggestedPrompt:
+      "Write a short dialogue (6 lines) between two friends deciding on a weekend volunteer activity, expressing preferences and reaching an agreement.",
   },
   {
     code: "[9영03-05]",
@@ -970,6 +1003,22 @@ const QUERY_ALIASES: Record<string, string> = {
   고등: "고등학교",
 };
 
+const CONCEPT_SYNONYMS: Record<string, string[]> = {
+  의사소통: ["소통", "대화", "토의", "토론", "발표", "경청", "말하기", "듣기", "담화", "표현"],
+  소통: ["의사소통", "대화", "토의", "토론", "경청", "공감"],
+  글쓰기: ["쓰기", "작문", "논술", "논설문", "문단", "에세이", "비평문"],
+  문제해결: ["해결방안", "해결방법", "대안", "알고리즘", "문제분해"],
+  토론: ["토의", "입론", "반박", "논증", "설득", "주장", "의사소통"],
+  협력: ["협업", "모둠", "팀", "공동체", "타협", "배려", "페어플레이"],
+  환경: ["기후", "생태계", "플라스틱", "탄소", "에너지", "지속가능", "온난화"],
+  디지털: ["인공지능", "ai", "정보", "알고리즘", "온라인", "매체", "컴퓨팅"],
+  민주: ["민주주의", "인권", "헌법", "선거", "자치", "시민", "기본권"],
+  통계: ["그래프", "자료", "확률", "평균", "표준편차", "데이터"],
+  탐구: ["실험", "관찰", "조사", "분석", "사료", "변인"],
+  비평: ["감상", "비판적", "해석", "평가", "문학"],
+  건강: ["체력", "운동", "스포츠", "트레이닝", "안전"],
+};
+
 function compactText(val: string): string {
   return val.toLowerCase().replace(/[\s·\-()[\]]+/g, "");
 }
@@ -1023,18 +1072,35 @@ function runRawSearch(
         const mappedCompact = compactText(mapped);
         if (!tokCompact) continue;
 
-        const matchesToken = (target: string) =>
-          target.includes(tokCompact) || (mappedCompact !== tokCompact && target.includes(mappedCompact));
+        const synonyms = (
+          CONCEPT_SYNONYMS[tokCompact] ??
+          CONCEPT_SYNONYMS[mappedCompact] ??
+          []
+        ).map(compactText);
 
-        if (!matchesToken(haystack)) {
+        const matchesDirect = (target: string) =>
+          target.includes(tokCompact) ||
+          (mappedCompact !== tokCompact && target.includes(mappedCompact));
+
+        const matchesSynonym = (target: string) =>
+          synonyms.some((syn) => syn && target.includes(syn));
+
+        if (!matchesDirect(haystack) && !matchesSynonym(haystack)) {
           return { item, score: -1 };
         }
-        if (matchesToken(codeCompact)) score += 12;
-        if (matchesToken(subjectCompact)) score += 8;
-        if (matchesToken(areaCompact)) score += 5;
-        if (matchesToken(kwCompact)) score += 5;
-        if (matchesToken(textCompact)) score += 3;
-        if (matchesToken(promptCompact)) score += 1;
+
+        if (matchesDirect(codeCompact)) score += 14;
+        if (matchesDirect(subjectCompact)) score += 10;
+        if (matchesDirect(areaCompact)) score += 7;
+        if (matchesDirect(kwCompact)) score += 7;
+        if (matchesDirect(textCompact)) score += 5;
+        if (matchesDirect(promptCompact)) score += 2;
+
+        // Lower-weight semantic synonym matches keep direct hits on top while surfacing related standards
+        if (!matchesDirect(haystack) && matchesSynonym(haystack)) {
+          if (matchesSynonym(areaCompact) || matchesSynonym(kwCompact)) score += 3;
+          else score += 2;
+        }
       }
       return { item, score };
     })

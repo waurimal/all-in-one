@@ -65,6 +65,7 @@ export default function StepRubricBuilder({
   const [stdLevelFilter, setStdLevelFilter] = useState<SchoolLevel | "all">(classroom.schoolLevel);
   const [stdSubjectFilter, setStdSubjectFilter] = useState<string>("all");
   const [stdQuery, setStdQuery] = useState("");
+  const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const [appliedStdCode, setAppliedStdCode] = useState<string | null>(null);
 
   const availableSubjects = useMemo(() => {
@@ -83,8 +84,15 @@ export default function StepRubricBuilder({
     }
     setStdBrowserOpen(true);
     setStdQuery("");
+    setLastSearchedQuery(null);
     setAppliedStdCode(null);
   }, [classroom.schoolLevel, classroom.subject, assessment.id]);
+
+  function handleSearchStandardsSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setStdBrowserOpen(true);
+    setLastSearchedQuery(stdQuery.trim() || null);
+  }
 
   const { items: matchedStandards, expandedScope } = useMemo(() => {
     return searchCurriculumStandardsSmart({
@@ -286,7 +294,10 @@ export default function StepRubricBuilder({
 
         {stdBrowserOpen && (
           <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={handleSearchStandardsSubmit}
+              className="flex flex-wrap items-center gap-2"
+            >
               <div className="relative min-w-[220px] flex-1">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -299,21 +310,33 @@ export default function StepRubricBuilder({
                   id="std-search-input"
                   type="search"
                   value={stdQuery}
-                  onChange={(e) => setStdQuery(e.target.value)}
-                  placeholder="성취기준 코드, 교과/약어, 키워드 검색 (예: 환경, 이차함수, 확통, 사문, AI)..."
+                  onChange={(e) => {
+                    setStdQuery(e.target.value);
+                    if (!e.target.value.trim()) setLastSearchedQuery(null);
+                  }}
+                  placeholder="성취기준 코드, 교과/약어, 키워드 검색 (예: 의사소통, 환경, 이차함수, 확통, AI)..."
                   className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2 pl-9 pr-3 text-xs focus:bg-white"
                 />
               </div>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-indigo-700"
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                검색
+              </button>
 
               {(stdQuery || stdSubjectFilter !== "all" || stdLevelFilter !== "all") && (
                 <button
                   type="button"
                   onClick={() => {
                     setStdQuery("");
+                    setLastSearchedQuery(null);
                     setStdLevelFilter("all");
                     setStdSubjectFilter("all");
                   }}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
                   필터 초기화
                 </button>
@@ -339,6 +362,33 @@ export default function StepRubricBuilder({
                   </button>
                 ))}
               </div>
+            </form>
+
+            {/* Quick competency/topic keyword chips */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-semibold text-slate-500">빠른 키워드:</span>
+              {["의사소통", "문제해결", "환경", "인공지능", "토론", "통계", "협력"].map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={() => {
+                    setStdQuery(kw);
+                    setLastSearchedQuery(kw);
+                  }}
+                  className={`rounded-full border px-2.5 py-0.5 font-semibold transition ${
+                    stdQuery === kw
+                      ? "border-indigo-500 bg-indigo-100 text-indigo-900"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-indigo-50 hover:text-indigo-800"
+                  }`}
+                >
+                  #{kw}
+                </button>
+              ))}
+              {lastSearchedQuery && (
+                <span role="status" aria-live="polite" className="ml-auto font-semibold text-indigo-700">
+                  &ldquo;{lastSearchedQuery}&rdquo; 검색 결과 {matchedStandards.length}건
+                </span>
+              )}
             </div>
 
             {/* Subject filter chips */}

@@ -64,6 +64,35 @@ describe("2022 Revised Curriculum Standards DB", () => {
     expect(expandedLevel.items[0]?.code).toBe("[12확통02-03]");
   });
 
+  it("returns authentic '의사소통' and competency synonym matches across elementary, middle, and high levels", () => {
+    const elemComm = searchCurriculumStandardsSmart({
+      query: "의사소통",
+      schoolLevel: "elementary",
+      subject: "all",
+    });
+    expect(elemComm.expandedScope).toBe("exact");
+    expect(elemComm.items.length).toBeGreaterThanOrEqual(4);
+    expect(elemComm.items.every((s) => s.schoolLevel === "elementary")).toBe(true);
+
+    const midComm = searchCurriculumStandardsSmart({
+      query: "의사소통",
+      schoolLevel: "middle",
+      subject: "all",
+    });
+    expect(midComm.expandedScope).toBe("exact");
+    expect(midComm.items.length).toBeGreaterThanOrEqual(2);
+    expect(midComm.items.every((s) => s.schoolLevel === "middle")).toBe(true);
+
+    // Synonym match test ("글쓰기" matches elementary/high 쓰기·작문 standards)
+    const elemWriting = searchCurriculumStandardsSmart({
+      query: "글쓰기",
+      schoolLevel: "elementary",
+      subject: "all",
+    });
+    expect(elemWriting.expandedScope).toBe("exact");
+    expect(elemWriting.items.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("filters cleanly by schoolLevel and subject when no fallback is needed", () => {
     const elemScience = searchCurriculumStandards({
       schoolLevel: "elementary",
