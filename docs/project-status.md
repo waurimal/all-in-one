@@ -1,6 +1,7 @@
 # All-in-One 프로젝트 현황 및 작업 기록
 
-- **최종 저장 일시**: 2026-12-31
+- **최종 저장 일시**: 2026-12-31 19:56 (KST)
+- **최종 커밋 / 배포 기준**: `5188bb1` (`main` 푸시 및 Firebase App Hosting 라이브 배포 완료)
 - **로컬 경로**: `G:\내 드라이브\2027\00_github\all-in-one`
 - **GitHub 저장소**: https://github.com/waurimal/all-in-one (`main` 브랜치)
 - **라이브 배포 URL (Firebase App Hosting)**: https://all-in-one--all-in-one-studio-5023c.asia-east1.hosted.app
@@ -43,7 +44,7 @@
 
 1. **2022 개정 교육과정 성취기준 전체 DB 및 고속 검색 (`/api/curriculum/search`, `src/lib/curriculum/fullCatalog.ts`, `src/components/StepRubricBuilder.tsx`)**
    - 초·중·고 2022 개정 교육과정 **전체 4,450종**(초등 621 · 중등 715 · 고등 3,114, MIT 오픈소스 데이터셋 기반) 서버 인메모리 색인 구축 (클라이언트 번들 증가 없음)
-   - 한국어 조사 제거·어간/핵심역량 동의어 확장(`의사소통`, `분수의 나눗셈`, `광합성`, `삼국시대`, `헌법`, `시조` 등)·2글자 바이그램 복합어 폴백·자동 검색 범위 확장, 명시적 `검색` 버튼·더 보기·231개 고등학교 세부 과목 선택 지원
+   - 한국어 조사 제거·어간/핵심역량 동의어 확장(`의사소통`, `분수의 나눗셈`, `광합성`, `삼국시대`, `헌법`, `시조` 등)·2글자 바이그램 복합어 폴백·자동 검색 범위 확장, 명시적 `검색` 버튼·**단일 교과 검색 시 `{학교급} 전체 교과에서 보기` 원클릭 확장 버튼**·더 보기·231개 고등학교 세부 과목 선택 지원
 2. **일반 답안지 상단 이름/학번 크롭 보조 인식 + 드래그 마스킹 영역 편집 (`src/components/InteractiveMaskEditor.tsx`, `src/app/api/ai/detect-header/route.ts`, `src/lib/pdf/localScanEngine.ts`)**
    - 1쪽 미리보기 위 마우스·터치 드래그 및 키보드 좌표 슬라이더/프리셋으로 커스텀 마스킹 영역 지정
    - 상단 기입란만 경량 크롭(~15KB)해 Gemini Flash로 학번·텍스트 추출 후 **교사 브라우저 로컬에서 명렬표와 대조(명렬표 서버 미전송)**
@@ -60,24 +61,32 @@
    - QR 답안지 PDF: 성취기준 자동 줄바꿈, 채점 기준표 요약 인쇄 토글, 공용 빈 답안지 출력, 4코너 스캔 정렬 마커
    - Split View 고속 채점: 경량 XSS-safe **LaTeX→네이티브 MathML 수식 렌더링**, 확장 단축키(`J`/`K`, `[`/`]`, `0-9`, `Enter`, `Z`, `?`), 학급 평균/최고·최저/확정률 통계 바
    - 학생부 스튜디오: **학급 내 표현 유사도 히트맵 매트릭스**, 공통 표현 나란히 비교 패널, 1클릭 **어미 자동 보정(`~했습니다.` → `~함.`)**
+6. **프로덕션 품질 안정화 (`64dd9fa`, `5188bb1`)**
+   - `src/app/icon.svg` 추가하여 브라우저 `/favicon.ico` 404 콘솔 오류 제거
+   - `QuickMemoSheet.tsx` · `demoData.ts` · `TeacherStudio.tsx`: Cloud Run(UTC)과 한국 브라우저(KST) 간 시차로 발생하던 React #418 SSR 하이드레이션 텍스트 불일치 해결 (고정 KST 포맷터 + 결정론적 초기 시드 + 초기 상태 지연 초기화)
 
 ---
 
-## 3. 검증 현황
+## 3. 검증 현황 (전체 통과 · 오류 0건)
 
-- `npm test` (Vitest): **30/30 통과** (`fullCatalog.test.ts`, `schoolOptions.test.ts`, `rosterFileParser.test.ts`, `standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
-- `npm run typecheck` (`tsc --noEmit`): **오류 0건**
-- `npm run build` (`next build`): **성공** (전체 11개 경로 빌드 완료, `/api/curriculum/search` 포함, `xlsx` 온디맨드 동적 청크 분리)
+- **로컬 단위 테스트 (`npm test`, Vitest)**: **30 / 30 통과** (8개 스위트: `fullCatalog`, `schoolOptions`, `rosterFileParser`, `standards2022`, `latexToHtml`, `engine`, `rosterVault`, `headerMatch`)
+- **정적 타입 검사 & 빌드**: `tsc --noEmit` 오류 0건, `next build` 전체 12개 경로(`/icon.svg`, `/api/curriculum/search` 포함) 빌드 성공
+- **라이브 API E2E 테스트**: **22 / 22 통과** (실배포 URL 대상 4,450종 2022 성취기준 검색·자동 확장 + 5개 AI/헬스 라우트, 평균 응답 ~110ms)
+- **실브라우저(Chrome) 전체 5단계 E2E 테스트**: **9 / 9 통과**
+  - 학교급→학년·반(1~15반+통합)·과목 연동, 여러 반 통합 CSV 업로드(`C01/C02/C03`), `+ 새 수행평가 추가` → `의사소통` 단일교과→초등 전체(134건) 원클릭 확장, `분수의 나눗셈` 적용, 3단계 순서 섞인 샘플 PDF 분할·드래그 마스킹·상단 크롭 반/번호 매칭·정렬, 4~5단계 표본 채점·다중 평가 NEIS 초안·유사도 매트릭스·피드백 생성, 빠른 관찰 메모 실명 익명화 전 과정 통과
+  - **`consoleErrors = 0`, `pageErrors = 0`**
 
 ---
 
 ## 4. 다음 이어서 진행할 작업 후보
 
-1. **GitHub 푸시 및 Firebase App Hosting 라이브 반영**
-   - Phase 2 변경사항 커밋·푸시 → 라이브 URL 자동 업데이트
-2. **실제 Gemini 멀티모달 AI 활성화**
+1. **실제 Gemini 멀티모달 AI 활성화**
+   - 현재 `/api/health` 기준 `geminiConfigured=false` (안전한 로컬 데모/휴리스틱 모드로 동작 중)
    - `npx -y firebase-tools@latest apphosting:secrets:set GEMINI_API_KEY --project all-in-one-studio-5023c`
-   - `apphosting.yaml`의 `GEMINI_API_KEY` 시크릿 주석 해제 후 재배포
-3. **Firebase Auth(Google 로그인) + Firestore/Storage 실연동**
+   - `apphosting.yaml`의 `GEMINI_API_KEY` 시크릿 주석 해제 후 `npx -y firebase-tools@latest deploy --only apphosting --project all-in-one-studio-5023c` 재배포
+2. **Firebase Auth(Google 로그인) + Firestore/Storage 실연동**
    - Firebase 콘솔에서 Authentication(Google 로그인), Firestore(`asia-northeast3`), Storage 활성화
    - 웹 앱 `NEXT_PUBLIC_FIREBASE_*` 값을 `apphosting.yaml`에 추가 및 `firestore.rules` / `storage.rules` 배포
+3. **추가 현장 기능 확장 (선택)**
+   - 실제 교사 손글씨 스캔본 기반 Gemini 2.5 Flash 채점 프롬프트 정밀 튜닝
+   - 학교별 NEIS 세특·행특 문구 스타일 프리셋 및 학기말 일괄 내보내기 강화
