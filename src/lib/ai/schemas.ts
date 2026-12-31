@@ -122,11 +122,14 @@ export const StudentRecordResponseSchema = z.object({
 export const DetectHeaderRequestSchema = z.object({
   cropImageDataUrl: z.string().min(20),
   validSlotNumbers: z.array(z.number().int().min(1).max(60)).min(1).max(60),
-  /** Demo-only hint used exclusively when GEMINI_API_KEY is not configured */
+  validClassNames: z.array(z.string().min(1).max(20)).max(30).optional(),
+  /** Demo-only hints used exclusively when GEMINI_API_KEY is not configured */
+  demoHintClassName: z.string().optional(),
   demoHintSlotNumber: z.number().int().min(1).max(60).optional(),
 });
 
 export const DetectHeaderResponseSchema = z.object({
+  detectedClassName: z.string().nullable().optional(),
   detectedSlotNumber: z.number().int().min(1).max(60).nullable(),
   extractedHeaderText: z.string(),
   confidence: z.enum(["high", "medium", "low"]),

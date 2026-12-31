@@ -19,7 +19,11 @@ import type {
   RosterPlaintextMap,
   Submission,
 } from "@/types/domain";
-import { formatAnonymousLabel, resolveDisplayName } from "@/lib/crypto/rosterVault";
+import {
+  formatAnonymousLabel,
+  getUniqueClassesFromSlots,
+  resolveDisplayName,
+} from "@/lib/crypto/rosterVault";
 import { containsMathNotation } from "@/lib/math/latexToHtml";
 import MathText from "./MathText";
 
@@ -42,6 +46,7 @@ export default function StepCalibrationGrade({
 }: StepCalibrationGradeProps) {
   const [selectedId, setSelectedId] = useState<string>(submissions[0]?.id ?? "");
   const [filterMode, setFilterMode] = useState<"all" | "review" | "unconfirmed">("all");
+  const [classFilter, setClassFilter] = useState<string>("all");
   const [zoomed, setZoomed] = useState(false);
   const [showTranscript, setShowTranscript] = useState(true);
   const [showMathPreview, setShowMathPreview] = useState(true);
@@ -53,13 +58,19 @@ export default function StepCalibrationGrade({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const uniqueClasses = useMemo(
+    () => getUniqueClassesFromSlots(classroom.studentSlots),
+    [classroom.studentSlots]
+  );
+
   const filteredSubmissions = useMemo(() => {
     return submissions.filter((sub) => {
+      if (classFilter !== "all" && sub.className !== classFilter) return false;
       if (filterMode === "review") return Boolean(sub.grading?.needsTeacherReview);
       if (filterMode === "unconfirmed") return !sub.grading?.teacherConfirmed;
       return true;
     });
-  }, [submissions, filterMode]);
+  }, [submissions, filterMode, classFilter]);
 
   const activeSubmission =
     filteredSubmissions.find((s) => s.id === selectedId) ??
@@ -233,7 +244,7 @@ export default function StepCalibrationGrade({
       ? confirmedCalibrationSamples
           .filter((s) => s.grading)
           .map((s) => ({
-            anonymousLabel: formatAnonymousLabel(s.slotNumber),
+            anonymousLabel: formatAnonymousLabel(s.slotNumber, s.className),
             transcribedText: s.grading!.transcribedText,
             totalScore: s.grading!.totalScore,
             criterionScores: s.grading!.criterionScores.map((c) => ({
@@ -253,8 +264,8 @@ export default function StepCalibrationGrade({
           done: i,
           total: gradable.length,
           label: useCalibration
-            ? `확정 표본 ${calibrationExamples.length}건 기준으로 일괄 채점 중 (${formatAnonymousLabel(sub.slotNumber)})`
-            : `표본 답안 AI 초벌 채점 중 (${formatAnonymousLabel(sub.slotNumber)})`,
+            ? `확정 표본 ${calibrationExamples.length}건 기준으로 일괄 채점 중 (${formatAnonymousLabel(sub.slotNumber, sub.className)})`
+            : `표본 답안 AI 초벌 채점 중 (${formatAnonymousLabel(sub.slotNumber, sub.className)})`,
         });
 
         const res = await fetch("/api/ai/grade", {
@@ -265,7 +276,7 @@ export default function StepCalibrationGrade({
             subject: classroom.subject,
             promptQuestion: assessment.promptQuestion,
             rubric: assessment.rubric,
-            anonymousLabel: formatAnonymousLabel(sub.slotNumber),
+            anonymousLabel: formatAnonymousLabel(sub.slotNumber, sub.className),
             maskedImageDataUrls: sub.pages.map((p) => p.maskedDataUrl),
             calibrationExamples,
           }),
@@ -510,6 +521,27 @@ export default function StepCalibrationGrade({
             </button>
           </div>
 
+          {uniqueClasses.length >= 2 && (
+            <div className="mt-2">
+              <label htmlFor="grade-class-filter" className="visually-hidden">
+                반별 필터
+              </label>
+              <select
+                id="grade-class-filter"
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+              >
+                <option value="all">전체 반 보기 ({uniqueClasses.length}개 반)</option>
+                {uniqueClasses.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {cls}만 보기
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <ul className="mt-3 max-h-[540px] space-y-1.5 overflow-y-auto">
             {filteredSubmissions.map((sub) => {
               const slot = classroom.studentSlots.find((s) => s.studentSlotId === sub.studentSlotId);
@@ -571,7 +603,7 @@ export default function StepCalibrationGrade({
             <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs xl:col-span-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  마스킹된 답안 ({formatAnonymousLabel(activeSubmission.slotNumber)})
+                  마스킹된 답안 ({formatAnonymousLabel(activeSubmission.slotNumber, activeSubmission.className)})
                 </h3>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeSubmission.pages.length > 0 && (

@@ -17,6 +17,10 @@ export interface SchoolLevelPreset {
 
 export const CUSTOM_SUBJECT_VALUE = "__custom__";
 
+export const CLASS_NUMBER_OPTIONS: string[] = Array.from({ length: 15 }, (_, i) => `${i + 1}반`);
+
+export const MULTI_CLASS_VALUE = "여러 반 통합";
+
 /**
  * 2022 개정 교육과정 기준 초·중·고 학교급별 학년 및 과목 풀다운 프리셋
  */

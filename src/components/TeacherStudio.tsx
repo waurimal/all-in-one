@@ -52,6 +52,7 @@ import {
   syncRecordDraftsToFirestore,
 } from "@/lib/firebase/sync";
 import { calculateNeisBytes } from "@/lib/neis/engine";
+import { getUniqueClassesFromSlots } from "@/lib/crypto/rosterVault";
 import PrivacyVaultDialog from "./PrivacyVaultDialog";
 import QuickMemoSheet from "./QuickMemoSheet";
 import StepRosterVault from "./StepRosterVault";
@@ -97,6 +98,11 @@ export default function TeacherStudio() {
     assessments.find((a) => a.id === activeAssessmentId) ?? assessments[0];
   const activeScannedPages = scannedPagesByAssessment[activeAssessment.id] ?? [];
   const activeSubmissions = submissionsByAssessment[activeAssessment.id] ?? [];
+  const uniqueClasses = getUniqueClassesFromSlots(classroom.studentSlots);
+  const headerClassSummary =
+    uniqueClasses.length >= 2
+      ? `${uniqueClasses.slice(0, 4).join("·")}${uniqueClasses.length > 4 ? ` 외 ${uniqueClasses.length - 4}개 반` : ""} (통합)`
+      : classroom.className;
 
   // Hydrate from local IndexedDB (supports transparent v1 -> v2 migration) & check Gemini/Firebase status
   useEffect(() => {
@@ -280,7 +286,7 @@ export default function TeacherStudio() {
                 <span className="text-blue-700">수행평가 채점 · 학생부 스튜디오</span>
               </h1>
               <p className="text-[11px] text-slate-500">
-                {classroom.grade} {classroom.className} · {classroom.subject} ({classroom.studentSlots.length}명 · 누적 평가 {assessments.length}건)
+                {classroom.grade} {headerClassSummary} · {classroom.subject} ({classroom.studentSlots.length}명 · 누적 평가 {assessments.length}건)
               </p>
             </div>
           </div>
@@ -472,9 +478,55 @@ export default function TeacherStudio() {
             classroom={classroom}
             rosterMap={rosterMap}
             memos={memos}
-            onUpdateClassroom={(nextCls, nextRoster) => {
+            onUpdateClassroom={(nextCls, nextRoster, slotIdRemap) => {
               setClassroom(nextCls);
               if (nextRoster) setRosterMap(nextRoster);
+              if (slotIdRemap && Object.keys(slotIdRemap).length > 0) {
+                const mapId = (id: string) => slotIdRemap[id] ?? id;
+                setMemos((prev) =>
+                  prev.map((m) => ({ ...m, studentSlotId: mapId(m.studentSlotId) }))
+                );
+                setScannedPagesByAssessment((prev) => {
+                  const updated: Record<string, ScannedPage[]> = {};
+                  for (const [k, pages] of Object.entries(prev)) {
+                    updated[k] = pages.map((p) => ({
+                      ...p,
+                      assignedSlotId: p.assignedSlotId ? mapId(p.assignedSlotId) : null,
+                    }));
+                  }
+                  return updated;
+                });
+                setSubmissionsByAssessment((prev) => {
+                  const updated: Record<string, Submission[]> = {};
+                  for (const [k, subs] of Object.entries(prev)) {
+                    updated[k] = subs.map((s) => {
+                      const nextId = mapId(s.studentSlotId);
+                      const matchedSlot = nextCls.studentSlots.find(
+                        (sl) => sl.studentSlotId === nextId
+                      );
+                      return {
+                        ...s,
+                        studentSlotId: nextId,
+                        className: matchedSlot?.className ?? s.className,
+                      };
+                    });
+                  }
+                  return updated;
+                });
+                setRecordDrafts((prev) =>
+                  prev.map((d) => {
+                    const nextId = mapId(d.studentSlotId);
+                    const matchedSlot = nextCls.studentSlots.find(
+                      (sl) => sl.studentSlotId === nextId
+                    );
+                    return {
+                      ...d,
+                      studentSlotId: nextId,
+                      className: matchedSlot?.className ?? d.className,
+                    };
+                  })
+                );
+              }
             }}
             onAddMemo={(m) => setMemos((prev) => [m, ...prev])}
             onDeleteMemo={(id) => setMemos((prev) => prev.filter((m) => m.id !== id))}

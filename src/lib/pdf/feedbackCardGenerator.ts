@@ -65,10 +65,11 @@ function drawFeedbackCardSection(params: {
   // Square bottom corners of header
   ctx.fillRect(x, y + headerH - 18, w, 18);
 
+  const slotClass = submission.className ?? classroom.className;
   ctx.fillStyle = "#bfdbfe";
   ctx.font = `600 ${compact ? 17 : 20}px ${fontStack}`;
   ctx.fillText(
-    `${classroom.year}학년도 ${classroom.semester}학기  |  ${classroom.grade} ${classroom.className}  |  ${classroom.subject}`,
+    `${classroom.year}학년도 ${classroom.semester}학기  |  ${classroom.grade} ${slotClass}  |  ${classroom.subject}`,
     x + 28,
     y + (compact ? 32 : 40)
   );

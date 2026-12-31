@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Mic, MicOff, Plus, Search, StickyNote, Trash2, X } from "lucide-react";
 import type { Classroom, RosterPlaintextMap, TeacherMemo } from "@/types/domain";
-import { pseudonymizeText, resolveDisplayName } from "@/lib/crypto/rosterVault";
+import {
+  getUniqueClassesFromSlots,
+  pseudonymizeText,
+  resolveDisplayName,
+} from "@/lib/crypto/rosterVault";
 
 export const QUICK_MEMO_TAGS = [
   "적극참여",
@@ -50,8 +54,9 @@ export default function QuickMemoSheet({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const [selectedSlotId, setSelectedSlotId] = useState(
-    classroom.studentSlots[0]?.studentSlotId ?? "STU_01"
+    classroom.studentSlots[0]?.studentSlotId ?? ""
   );
+  const [classFilter, setClassFilter] = useState<string>("all");
   const [studentQuery, setStudentQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [memoText, setMemoText] = useState("");
@@ -88,14 +93,20 @@ export default function QuickMemoSheet({
     }
   }, [classroom.studentSlots, selectedSlotId]);
 
+  const uniqueClasses = useMemo(
+    () => getUniqueClassesFromSlots(classroom.studentSlots),
+    [classroom.studentSlots]
+  );
+
   const filteredSlots = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
-    if (!q) return classroom.studentSlots;
     return classroom.studentSlots.filter((slot) => {
+      if (classFilter !== "all" && slot.className !== classFilter) return false;
+      if (!q) return true;
       const display = resolveDisplayName(slot, rosterMap).toLowerCase();
       return display.includes(q) || String(slot.slotNumber) === q;
     });
-  }, [classroom.studentSlots, rosterMap, studentQuery]);
+  }, [classroom.studentSlots, rosterMap, studentQuery, classFilter]);
 
   const studentMemos = useMemo(
     () => memos.filter((m) => m.studentSlotId === selectedSlotId),
@@ -226,6 +237,38 @@ export default function QuickMemoSheet({
               </div>
             </div>
 
+            {uniqueClasses.length >= 2 && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  aria-pressed={classFilter === "all"}
+                  onClick={() => setClassFilter("all")}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    classFilter === "all"
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  전체 반
+                </button>
+                {uniqueClasses.map((cls) => (
+                  <button
+                    key={cls}
+                    type="button"
+                    aria-pressed={classFilter === cls}
+                    onClick={() => setClassFilter(cls)}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      classFilter === cls
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {cls}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-1.5">
               {filteredSlots.map((slot) => {
                 const active = slot.studentSlotId === selectedSlotId;
@@ -261,6 +304,38 @@ export default function QuickMemoSheet({
           {/* Preset Observation Tag Chips */}
           <div className="space-y-1.5">
             <span className="block text-xs font-bold text-slate-700">2. 빠른 관찰 태그 (선택)</span>
+            {uniqueClasses.length >= 2 && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  aria-pressed={classFilter === "all"}
+                  onClick={() => setClassFilter("all")}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    classFilter === "all"
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  전체 반
+                </button>
+                {uniqueClasses.map((cls) => (
+                  <button
+                    key={cls}
+                    type="button"
+                    aria-pressed={classFilter === cls}
+                    onClick={() => setClassFilter(cls)}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      classFilter === cls
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {cls}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-1.5">
               {QUICK_MEMO_TAGS.map((tag) => {
                 const active = selectedTags.includes(tag);

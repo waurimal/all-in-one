@@ -1,45 +1,74 @@
 import { describe, expect, it } from "vitest";
 import { parseRosterInput } from "@/lib/crypto/rosterVault";
 import { resolveHeaderMatchLocally } from "./localScanEngine";
+import { decodeQrPayload, encodeQrPayload } from "./qrSheetGenerator";
 import { normalizeWorkspaceSnapshot, type WorkspaceSnapshot } from "@/lib/storage/localStore";
 import { createDemoWorkspace } from "@/lib/seed/demoData";
 
-describe("Local Header-Crop Matching & Multi-Assessment Snapshot Migration", () => {
-  it("matches by slot number first and falls back to local decrypted roster name without sending PII", () => {
-    const { slots, rosterMap } = parseRosterInput("1\t김민준\n2\t이서연\n3\t박도윤");
+describe("Multi-Class QR v2, Local Header-Crop Matching & Snapshot Migration", () => {
+  it("encodes and decodes both v2 (class-aware) and legacy v1 QR payloads", () => {
+    const v2Raw = encodeQrPayload({
+      assessmentId: "asm_1",
+      className: "3반",
+      slotNumber: 5,
+      pageIndex: 1,
+    });
+    expect(v2Raw).toBe("AIO|v2|asm_1|3반|5|1");
+    expect(decodeQrPayload(v2Raw)).toEqual({
+      assessmentId: "asm_1",
+      className: "3반",
+      slotNumber: 5,
+      pageIndex: 1,
+    });
 
-    const byNumber = resolveHeaderMatchLocally({
-      detectedSlotNumber: 3,
-      extractedHeaderText: "2학년 3반 3번",
+    const v1Decoded = decodeQrPayload("AIO|v1|asm_1|5|1");
+    expect(v1Decoded).toEqual({
+      assessmentId: "asm_1",
+      slotNumber: 5,
+      pageIndex: 1,
+    });
+  });
+
+  it("matches multi-class students accurately by (className + slotNumber) without cross-class collisions", () => {
+    const { slots, rosterMap } = parseRosterInput(
+      "1반\t1\t김민준\n2반\t1\t박도윤\n2반\t2\t이서연"
+    );
+
+    const exactClassSlot = resolveHeaderMatchLocally({
+      detectedClassName: "2반",
+      detectedSlotNumber: 1,
+      extractedHeaderText: "2학년 2반 1번",
       slots,
       rosterMap,
     });
-    expect(byNumber).toEqual({
-      matchedSlotId: "STU_03",
-      matchedSlotNumber: 3,
-      matchedBy: "slot_number",
+    expect(exactClassSlot).toEqual({
+      matchedSlotId: "C02_STU_01",
+      matchedClassName: "2반",
+      matchedSlotNumber: 1,
+      matchedBy: "class_and_slot",
     });
 
-    const byLocalName = resolveHeaderMatchLocally({
-      detectedSlotNumber: null,
-      extractedHeaderText: "2학년 3반 이 서 연",
+    // When two classes both have #1 and detectedClassName is missing, falls back to local name match safely
+    const ambiguousNumResolvedByName = resolveHeaderMatchLocally({
+      detectedClassName: null,
+      detectedSlotNumber: 1,
+      extractedHeaderText: "1번 박 도 윤",
       slots,
       rosterMap,
     });
-    expect(byLocalName).toEqual({
-      matchedSlotId: "STU_02",
-      matchedSlotNumber: 2,
-      matchedBy: "local_name",
-    });
+    expect(ambiguousNumResolvedByName.matchedSlotId).toBe("C02_STU_01");
+    expect(ambiguousNumResolvedByName.matchedBy).toBe("local_name");
 
-    const unmatched = resolveHeaderMatchLocally({
-      detectedSlotNumber: null,
-      extractedHeaderText: "판독불가",
+    // Unambiguous number (only 2반 has #2) still matches cleanly
+    const uniqueNum = resolveHeaderMatchLocally({
+      detectedClassName: null,
+      detectedSlotNumber: 2,
+      extractedHeaderText: "2번",
       slots,
       rosterMap,
     });
-    expect(unmatched.matchedBy).toBe("unmatched");
-    expect(unmatched.matchedSlotId).toBeNull();
+    expect(uniqueNum.matchedSlotId).toBe("C02_STU_02");
+    expect(uniqueNum.matchedBy).toBe("slot_number");
   });
 
   it("transparently migrates legacy v1 single-assessment snapshots to v2 multi-assessment format", () => {

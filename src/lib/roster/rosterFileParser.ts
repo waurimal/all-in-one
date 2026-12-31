@@ -1,13 +1,21 @@
 import type { RosterPlaintextMap, StudentSlot } from "@/types/domain";
-import { formatAnonymousLabel, formatSlotId } from "@/lib/crypto/rosterVault";
+import {
+  compareClassNames,
+  formatAnonymousLabel,
+  formatSlotId,
+  getUniqueClassesFromSlots,
+  normalizeClassName,
+  parseKoreanStudentIdCode,
+} from "@/lib/crypto/rosterVault";
 
 export interface ParsedRosterFileResult {
   slots: StudentSlot[];
   rosterMap: RosterPlaintextMap;
-  /** Tab-separated "번호\t이름" preview text for the editable textarea */
+  /** Tab-separated "반\t번호\t이름" (or "번호\t이름") preview text for the editable textarea */
   previewText: string;
   detectedFormat: string;
   detectedColumnsSummary: string;
+  detectedClasses: string[];
   skippedRowCount: number;
 }
 
@@ -31,6 +39,15 @@ const NUMBER_HEADER_PATTERNS = [
   /^num(ber)?$/i,
 ];
 
+const CLASS_HEADER_PATTERNS = [
+  /^반$/,
+  /^학급$/,
+  /^학급명$/,
+  /^반명$/,
+  /^반\s*번호$/,
+  /^class$/i,
+];
+
 const NON_NAME_WORDS = new Set([
   "성명",
   "이름",
@@ -40,6 +57,7 @@ const NON_NAME_WORDS = new Set([
   "학번",
   "학년",
   "반",
+  "학급",
   "성별",
   "남",
   "여",
@@ -71,12 +89,12 @@ function isLikelyPersonName(raw: string): boolean {
   const cleaned = raw.trim();
   if (!cleaned || cleaned.length < 2 || cleaned.length > 24) return false;
   if (NON_NAME_WORDS.has(cleaned.replace(/\s+/g, ""))) return false;
-  // Reject pure numbers, dates, or symbols
   if (/^[\d\s\-./:()]+$/.test(cleaned)) return false;
-  // Reject school/document title lines
   if (/(명렬표|학년도|담임|학교|학급|합계|총원|인원)/.test(cleaned)) return false;
-  // Korean name (2-6 Hangul chars, optional space) or alphabetic name
-  return /^[가-힣]{2,6}$/.test(cleaned.replace(/\s+/g, "")) || /^[A-Za-z][A-Za-z\s.'-]{1,22}$/.test(cleaned);
+  return (
+    /^[가-힣]{2,6}$/.test(cleaned.replace(/\s+/g, "")) ||
+    /^[A-Za-z][A-Za-z\s.'-]{1,22}$/.test(cleaned)
+  );
 }
 
 function parseSlotNumberRaw(raw: string): number | null {
@@ -152,12 +170,13 @@ export function parseDelimitedTextToRows(text: string): string[][] {
 }
 
 /**
- * Extracts student rows from a 2D table (from Excel or CSV/TSV), intelligently recognizing
- * Korean NEIS roster layouts such as [학년 | 반 | 번호 | 성명 | 성별] or [학번 | 이름].
+ * Extracts student rows from a 2D table (Excel or CSV/TSV), recognizing BOTH single-class
+ * and multi-class Korean NEIS layouts such as [학년 | 반 | 번호 | 성명] or [학번(20301) | 성명].
  */
 export function extractRosterFromRows(
   rows: unknown[][],
-  detectedFormat: string
+  detectedFormat: string,
+  options?: { defaultClassName?: string }
 ): ParsedRosterFileResult {
   const normalizedRows = rows
     .map((r) => (Array.isArray(r) ? r.map(normalizeCell) : []))
@@ -171,12 +190,14 @@ export function extractRosterFromRows(
   let headerRowIdx = -1;
   let nameColIdx = -1;
   let numberColIdx = -1;
+  let classColIdx = -1;
 
   const scanLimit = Math.min(15, normalizedRows.length);
   for (let r = 0; r < scanLimit; r += 1) {
     const row = normalizedRows[r];
     let foundName = -1;
     let foundNum = -1;
+    let foundClass = -1;
     for (let c = 0; c < row.length; c += 1) {
       const cell = row[c];
       if (!cell) continue;
@@ -184,17 +205,20 @@ export function extractRosterFromRows(
         foundName = c;
       } else if (foundNum === -1 && matchesAny(cell, NUMBER_HEADER_PATTERNS)) {
         foundNum = c;
+      } else if (foundClass === -1 && matchesAny(cell, CLASS_HEADER_PATTERNS)) {
+        foundClass = c;
       }
     }
     if (foundName !== -1) {
       headerRowIdx = r;
       nameColIdx = foundName;
       numberColIdx = foundNum;
+      classColIdx = foundClass;
       break;
     }
   }
 
-  // 2. Fallback heuristic for headerless sheets (find column with highest person-name count)
+  // 2. Fallback heuristic for headerless sheets
   let detectedColumnsSummary = "";
   let startRow = headerRowIdx + 1;
 
@@ -217,16 +241,33 @@ export function extractRosterFromRows(
 
     if (bestNameCol === -1 || bestNameHits === 0) {
       throw new Error(
-        "학생 이름 열을 찾지 못했습니다. '번호', '성명(이름)' 열이 포함된 엑셀/CSV 파일인지 확인해 주세요."
+        "학생 이름 열을 찾지 못했습니다. '반', '번호', '성명(이름)' 열이 포함된 엑셀/CSV 파일인지 확인해 주세요."
       );
     }
     nameColIdx = bestNameCol;
 
+    // Detect optional class column (e.g. "1반", "2반") to the left of nameColIdx
+    for (let c = 0; c < maxCols; c += 1) {
+      if (c === nameColIdx) continue;
+      let classHits = 0;
+      for (const row of normalizedRows) {
+        if (isLikelyPersonName(row[nameColIdx] ?? "") && /^\d{1,2}\s*반$/.test(row[c] ?? "")) {
+          classHits += 1;
+        }
+      }
+      if (classHits >= Math.ceil(bestNameHits * 0.6)) {
+        classColIdx = c;
+        break;
+      }
+    }
+
     // Look for an integer number column (prefer column immediately to the left of nameColIdx)
     const candidateCols = [];
-    if (nameColIdx > 0) candidateCols.push(nameColIdx - 1);
+    if (nameColIdx > 0 && nameColIdx - 1 !== classColIdx) candidateCols.push(nameColIdx - 1);
     for (let c = 0; c < maxCols; c += 1) {
-      if (c !== nameColIdx && c !== nameColIdx - 1) candidateCols.push(c);
+      if (c !== nameColIdx && c !== classColIdx && !candidateCols.includes(c)) {
+        candidateCols.push(c);
+      }
     }
     for (const c of candidateCols) {
       let numHits = 0;
@@ -241,22 +282,29 @@ export function extractRosterFromRows(
       }
     }
 
-    detectedColumnsSummary =
-      numberColIdx !== -1
-        ? `자동 감지 (${numberColIdx + 1}열 번호 · ${nameColIdx + 1}열 이름)`
-        : `자동 감지 (${nameColIdx + 1}열 이름 · 번호 자동 부여)`;
+    const parts: string[] = [];
+    if (classColIdx !== -1) parts.push(`${classColIdx + 1}열 반`);
+    if (numberColIdx !== -1) parts.push(`${numberColIdx + 1}열 번호`);
+    parts.push(`${nameColIdx + 1}열 이름`);
+    detectedColumnsSummary = `자동 감지 (${parts.join(" · ")})`;
   } else {
     const headerRow = normalizedRows[headerRowIdx];
-    const nameLabel = headerRow[nameColIdx] || "성명";
-    const numLabel = numberColIdx !== -1 ? headerRow[numberColIdx] : null;
-    detectedColumnsSummary = numLabel
-      ? `헤더 인식 (${numLabel} · ${nameLabel})`
-      : `헤더 인식 (${nameLabel} · 번호 자동 부여)`;
+    const parts: string[] = [];
+    if (classColIdx !== -1) parts.push(headerRow[classColIdx] || "반");
+    if (numberColIdx !== -1) parts.push(headerRow[numberColIdx] || "번호");
+    parts.push(headerRow[nameColIdx] || "성명");
+    detectedColumnsSummary = `헤더 인식 (${parts.join(" · ")})`;
   }
 
-  // 3. Collect raw entries
-  const rawEntries: Array<{ rawNumber: number | null; name: string }> = [];
+  // 3. Collect raw entries (supporting up to 300 students across multiple classes)
+  const fallbackClass = normalizeClassName(options?.defaultClassName);
+  const rawEntries: Array<{
+    rawClass?: string;
+    rawNumber: number | null;
+    name: string;
+  }> = [];
   let skippedRowCount = 0;
+  let lastSeenClass: string | undefined;
 
   for (let r = startRow; r < normalizedRows.length; r += 1) {
     const row = normalizedRows[r];
@@ -265,58 +313,94 @@ export function extractRosterFromRows(
       skippedRowCount += 1;
       continue;
     }
+
+    let rowClass =
+      classColIdx !== -1 ? normalizeClassName(row[classColIdx]) : undefined;
+    // Handle merged class cells in Excel where only the first row of a class has the label
+    if (classColIdx !== -1) {
+      if (rowClass) lastSeenClass = rowClass;
+      else if (lastSeenClass) rowClass = lastSeenClass;
+    }
+
     const rawNumber = numberColIdx !== -1 ? parseSlotNumberRaw(row[numberColIdx] ?? "") : null;
-    rawEntries.push({ rawNumber, name });
+    rawEntries.push({ rawClass: rowClass, rawNumber, name });
   }
 
   if (rawEntries.length === 0) {
     throw new Error("유효한 학생 이름을 1명 이상 추출하지 못했습니다.");
   }
 
-  // 4. Normalize 4- or 5-digit Korean student IDs (e.g. 20301 -> 1, 20315 -> 15)
+  // 4. Normalize 4- or 5-digit Korean student IDs (e.g. 20301 -> class 3반, slot 1)
   const numericEntries = rawEntries.filter((e) => e.rawNumber !== null);
   const allLookLikeStudentId =
     numericEntries.length > 0 &&
-    numericEntries.every((e) => (e.rawNumber ?? 0) >= 101 && (e.rawNumber ?? 0) <= 69999);
+    numericEntries.every((e) => (e.rawNumber ?? 0) >= 1101 && (e.rawNumber ?? 0) <= 69960);
 
   const slots: StudentSlot[] = [];
   const rosterMap: RosterPlaintextMap = {};
-  const usedNumbers = new Set<number>();
-  let fallbackSeq = 1;
+  const usedKeys = new Set<string>();
+  const nextSeqByClass = new Map<string, number>();
 
-  for (const entry of rawEntries.slice(0, 60)) {
+  for (const entry of rawEntries.slice(0, 300)) {
+    let className = entry.rawClass ?? fallbackClass;
     let candidate = entry.rawNumber;
+
     if (candidate !== null && allLookLikeStudentId) {
-      const tailTwo = candidate % 100;
-      if (tailTwo >= 1 && tailTwo <= 60) {
-        candidate = tailTwo;
+      const parsedId = parseKoreanStudentIdCode(candidate);
+      if (parsedId) {
+        if (!entry.rawClass) {
+          className = parsedId.className;
+        }
+        candidate = parsedId.slotNumber;
       }
     }
 
-    if (candidate === null || candidate < 1 || candidate > 60 || usedNumbers.has(candidate)) {
-      while (usedNumbers.has(fallbackSeq) && fallbackSeq <= 60) {
-        fallbackSeq += 1;
-      }
-      candidate = fallbackSeq;
-    }
-    usedNumbers.add(candidate);
+    const clsKey = className ?? "__single__";
+    const keyOf = (num: number) => `${clsKey}::${num}`;
 
-    const studentSlotId = formatSlotId(candidate);
+    if (candidate === null || candidate < 1 || candidate > 60 || usedKeys.has(keyOf(candidate))) {
+      let seq = nextSeqByClass.get(clsKey) ?? 1;
+      while (usedKeys.has(keyOf(seq)) && seq <= 60) {
+        seq += 1;
+      }
+      candidate = seq;
+      nextSeqByClass.set(clsKey, seq + 1);
+    } else {
+      nextSeqByClass.set(clsKey, Math.max(nextSeqByClass.get(clsKey) ?? 1, candidate + 1));
+    }
+    usedKeys.add(keyOf(candidate));
+
+    const studentSlotId = formatSlotId(candidate, className);
+    const anonymousLabel = formatAnonymousLabel(candidate, className);
+
     slots.push({
       studentSlotId,
+      ...(className ? { className } : {}),
       slotNumber: candidate,
-      anonymousLabel: formatAnonymousLabel(candidate),
+      anonymousLabel,
       active: true,
     });
     rosterMap[studentSlotId] = {
+      ...(className ? { className } : {}),
       slotNumber: candidate,
       name: entry.name,
     };
   }
 
-  slots.sort((a, b) => a.slotNumber - b.slotNumber);
+  slots.sort((a, b) => {
+    const clsCmp = compareClassNames(a.className, b.className);
+    if (clsCmp !== 0) return clsCmp;
+    return a.slotNumber - b.slotNumber;
+  });
+
+  const detectedClasses = getUniqueClassesFromSlots(slots);
+  const hasClassInfo = detectedClasses.length > 0;
   const previewText = slots
-    .map((s) => `${s.slotNumber}\t${rosterMap[s.studentSlotId]?.name ?? ""}`)
+    .map((s) =>
+      hasClassInfo
+        ? `${s.className ?? ""}\t${s.slotNumber}\t${rosterMap[s.studentSlotId]?.name ?? ""}`
+        : `${s.slotNumber}\t${rosterMap[s.studentSlotId]?.name ?? ""}`
+    )
     .join("\n");
 
   return {
@@ -325,6 +409,7 @@ export function extractRosterFromRows(
     previewText,
     detectedFormat,
     detectedColumnsSummary,
+    detectedClasses,
     skippedRowCount,
   };
 }
@@ -333,7 +418,10 @@ export function extractRosterFromRows(
  * Parses an uploaded Excel (.xlsx / .xls / .ods) or delimited text (.csv / .tsv / .txt)
  * roster file 100% locally inside the browser (Zero-Knowledge).
  */
-export async function parseRosterFileLocally(file: File): Promise<ParsedRosterFileResult> {
+export async function parseRosterFileLocally(
+  file: File,
+  options?: { defaultClassName?: string }
+): Promise<ParsedRosterFileResult> {
   const lowerName = file.name.toLowerCase();
   const buffer = await file.arrayBuffer();
 
@@ -341,7 +429,7 @@ export async function parseRosterFileLocally(file: File): Promise<ParsedRosterFi
     const { text, encoding } = decodeKoreanTextBytes(buffer);
     const rows = parseDelimitedTextToRows(text);
     const ext = lowerName.split(".").pop()?.toUpperCase() ?? "CSV";
-    return extractRosterFromRows(rows, `${ext} (${encoding.toUpperCase()})`);
+    return extractRosterFromRows(rows, `${ext} (${encoding.toUpperCase()})`, options);
   }
 
   if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls") || lowerName.endsWith(".ods")) {
@@ -358,7 +446,7 @@ export async function parseRosterFileLocally(file: File): Promise<ParsedRosterFi
       defval: "",
     });
     const ext = lowerName.split(".").pop()?.toUpperCase() ?? "XLSX";
-    return extractRosterFromRows(rows, `${ext} (${firstSheetName})`);
+    return extractRosterFromRows(rows, `${ext} (${firstSheetName})`, options);
   }
 
   throw new Error(
@@ -368,26 +456,27 @@ export async function parseRosterFileLocally(file: File): Promise<ParsedRosterFi
 
 /**
  * Generates a clean NEIS-style sample Excel (.xlsx) roster template locally in the browser
- * so teachers can inspect or fill out the recommended layout immediately.
+ * (supports multi-class rosters with 학년 | 반 | 번호 | 성명).
  */
 export async function createSampleRosterTemplateBytes(params: {
   grade: string;
   className: string;
-  sampleNames?: Array<{ slotNumber: number; name: string }>;
+  sampleNames?: Array<{ className?: string; slotNumber: number; name: string }>;
 }): Promise<Uint8Array> {
   const XLSX = await import("xlsx");
+  const defaultCls = normalizeClassName(params.className) ?? "1반";
   const rows: Array<Array<string | number>> = [
     ["학년", "반", "번호", "성명"],
     ...(params.sampleNames && params.sampleNames.length > 0
       ? params.sampleNames
       : [
-          { slotNumber: 1, name: "김민준" },
-          { slotNumber: 2, name: "이서연" },
-          { slotNumber: 3, name: "박도윤" },
-          { slotNumber: 4, name: "최지우" },
-          { slotNumber: 5, name: "정하준" },
+          { className: defaultCls, slotNumber: 1, name: "김민준" },
+          { className: defaultCls, slotNumber: 2, name: "이서연" },
+          { className: defaultCls, slotNumber: 3, name: "박도윤" },
+          { className: "2반", slotNumber: 1, name: "최지우" },
+          { className: "2반", slotNumber: 2, name: "정하준" },
         ]
-    ).map((s) => [params.grade, params.className, s.slotNumber, s.name]),
+    ).map((s) => [params.grade, s.className ?? defaultCls, s.slotNumber, s.name]),
   ];
 
   const ws = XLSX.utils.aoa_to_sheet(rows);

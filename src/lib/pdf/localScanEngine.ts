@@ -6,6 +6,7 @@ import type {
   SplitMode,
   StudentSlot,
 } from "@/types/domain";
+import { normalizeClassName } from "@/lib/crypto/rosterVault";
 import { decodeQrPayload, DEFAULT_QR_MASK_REGION } from "./qrSheetGenerator";
 
 let workerConfigured = false;
@@ -53,7 +54,6 @@ function createMaskedCanvas(
   const outW = canvas.width;
   const outH = canvas.height;
 
-  // Apply local PII masking box (solid slate-900 + crisp label) BEFORE upload
   const mx = Math.round(outW * maskRegion.x);
   const my = Math.round(outH * maskRegion.y);
   const mw = Math.round(outW * maskRegion.width);
@@ -75,7 +75,6 @@ function scanQrFromCanvas(canvas: HTMLCanvasElement): string | null {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
 
-  // Fast scan: check top-right quadrant first where our QR sheet places the QR code
   const qx = Math.floor(canvas.width * 0.62);
   const qy = 0;
   const qw = canvas.width - qx;
@@ -89,7 +88,6 @@ function scanQrFromCanvas(canvas: HTMLCanvasElement): string | null {
     return quickResult.data;
   }
 
-  // Fallback: scan full page in case the sheet was scanned upside down or rotated
   const fullData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const fullResult = jsQR(fullData.data, fullData.width, fullData.height, {
     inversionAttempts: "attemptBoth",
@@ -107,6 +105,7 @@ export async function processBatchPdfLocally(params: {
   splitMode: SplitMode;
   pagesPerStudent: number;
   maskRegion?: MaskRegion;
+  demoHintClassNames?: Array<string | undefined>;
   demoHintSlotNumbers?: number[];
   onProgress?: (current: number, total: number) => void;
 }): Promise<ScannedPage[]> {
@@ -122,7 +121,6 @@ export async function processBatchPdfLocally(params: {
     params.onProgress?.(pageNum, pdf.numPages);
     const pdfPage = await pdf.getPage(pageNum);
 
-    // Normalize width to ~1240px for crisp handwriting + low RAM usage
     const unscaledViewport = pdfPage.getViewport({ scale: 1 });
     const targetScale = Math.min(2.0, Math.max(1.2, 1240 / unscaledViewport.width));
     const viewport = pdfPage.getViewport({ scale: targetScale });
@@ -135,17 +133,11 @@ export async function processBatchPdfLocally(params: {
 
     await pdfPage.render({ canvasContext: ctx, viewport }).promise;
 
-    // 1. Scan QR locally BEFORE masking
     const rawQr = scanQrFromCanvas(renderCanvas);
     const decodedQr = rawQr ? decodeQrPayload(rawQr) : null;
-
-    // 2. Keep lightweight local preview (never uploaded)
     const localPreviewDataUrl = renderCanvas.toDataURL("image/jpeg", 0.78);
-
-    // 3. Create PII-masked version ready for cloud upload / Gemini grading
     const { maskedDataUrl, width, height } = createMaskedCanvas(renderCanvas, 0, maskRegion);
 
-    // 4. Immediately release Canvas & PDF page memory
     renderCanvas.width = 0;
     renderCanvas.height = 0;
     pdfPage.cleanup();
@@ -160,10 +152,12 @@ export async function processBatchPdfLocally(params: {
         ? {
             raw: rawQr,
             assessmentId: decodedQr?.assessmentId,
+            className: decodedQr?.className,
             slotNumber: decodedQr?.slotNumber,
             pageIndex: decodedQr?.pageIndex,
           }
         : undefined,
+      demoHintClassName: params.demoHintClassNames?.[pageNum - 1],
       demoHintSlotNumber: params.demoHintSlotNumbers?.[pageNum - 1],
       assignedSlotId: null,
       pageOrderForStudent: 1,
@@ -179,9 +173,9 @@ export async function processBatchPdfLocally(params: {
 }
 
 /**
- * Supports BOTH Phase 1 split modes:
- * - "qr": matches pages via local QR code payload (falls back to unassigned if missing)
- * - "fixed_pages": splits evenly by pagesPerStudent in roster order
+ * Supports BOTH split modes with class-aware matching:
+ * - "qr": matches pages via (className, slotNumber) first (QR v2), falling back to slotNumber (QR v1)
+ * - "fixed_pages": splits evenly by pagesPerStudent in sorted roster order
  */
 export function applySplitAssignment(
   pages: ScannedPage[],
@@ -192,12 +186,39 @@ export function applySplitAssignment(
   const safePagesPerStudent = Math.max(1, pagesPerStudent);
 
   if (splitMode === "qr") {
-    const slotByNumber = new Map(slots.map((s) => [s.slotNumber, s.studentSlotId]));
+    const slotByClassAndNumber = new Map<string, string>();
+    const slotsByNumber = new Map<number, StudentSlot[]>();
+
+    for (const s of slots) {
+      const normCls = normalizeClassName(s.className);
+      if (normCls) {
+        slotByClassAndNumber.set(`${normCls}::${s.slotNumber}`, s.studentSlotId);
+      }
+      const list = slotsByNumber.get(s.slotNumber) ?? [];
+      list.push(s);
+      slotsByNumber.set(s.slotNumber, list);
+    }
+
     const countBySlot = new Map<string, number>();
 
     return pages.map((page) => {
-      const slotNum = page.detectedQr?.slotNumber;
-      const matchedSlotId = slotNum ? slotByNumber.get(slotNum) ?? null : null;
+      const qrSlotNum = page.detectedQr?.slotNumber;
+      const qrClass = normalizeClassName(page.detectedQr?.className);
+      let matchedSlotId: string | null = null;
+
+      if (qrSlotNum !== undefined) {
+        if (qrClass) {
+          matchedSlotId = slotByClassAndNumber.get(`${qrClass}::${qrSlotNum}`) ?? null;
+        }
+        if (!matchedSlotId) {
+          const sameNumSlots = slotsByNumber.get(qrSlotNum) ?? [];
+          // Only fall back to bare slotNumber when unambiguous (single matching slot)
+          if (sameNumSlots.length === 1) {
+            matchedSlotId = sameNumSlots[0].studentSlotId;
+          }
+        }
+      }
+
       let order = page.detectedQr?.pageIndex ?? 1;
       if (matchedSlotId) {
         const nextCount = (countBySlot.get(matchedSlotId) ?? 0) + 1;
@@ -212,7 +233,6 @@ export function applySplitAssignment(
     });
   }
 
-  // Fixed-page split mode
   return pages.map((page, index) => {
     const studentIndex = Math.floor(index / safePagesPerStudent);
     const pageOrder = (index % safePagesPerStudent) + 1;
@@ -225,9 +245,6 @@ export function applySplitAssignment(
   });
 }
 
-/**
- * Re-renders the masked image locally when the teacher rotates a page or adjusts the PII masking region.
- */
 export async function updatePageMaskAndRotation(
   page: ScannedPage,
   rotation: 0 | 90 | 180 | 270,
@@ -262,11 +279,6 @@ export async function updatePageMaskAndRotation(
   });
 }
 
-/**
- * Crops ONLY the selected header/masking region into a tiny (~15KB) JPEG data URL
- * so Gemini Flash can read student numbers on shuffled non-QR answer sheets
- * without ever sending the classroom roster to the server.
- */
 export async function cropMaskRegionDataUrl(page: ScannedPage): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -316,39 +328,69 @@ export async function cropMaskRegionDataUrl(page: ScannedPage): Promise<string> 
 }
 
 /**
- * Matches a header-crop detection result against the classroom's student slots strictly inside
- * the teacher's browser (matching by slotNumber first, then locally matching extractedHeaderText
- * against decrypted rosterMap without ever sending the roster to the server).
+ * Matches a header-crop detection result against single-class or multi-class student slots
+ * strictly inside the teacher's browser (Zero-Knowledge: roster is NEVER sent to the server).
  */
 export function resolveHeaderMatchLocally(params: {
+  detectedClassName?: string | null;
   detectedSlotNumber: number | null;
   extractedHeaderText: string;
   slots: StudentSlot[];
   rosterMap: RosterPlaintextMap | null;
 }): {
   matchedSlotId: string | null;
+  matchedClassName: string | null;
   matchedSlotNumber: number | null;
-  matchedBy: "slot_number" | "local_name" | "unmatched";
+  matchedBy: "class_and_slot" | "slot_number" | "local_name" | "unmatched";
 } {
-  if (params.detectedSlotNumber !== null) {
-    const byNum = params.slots.find((s) => s.slotNumber === params.detectedSlotNumber);
-    if (byNum) {
+  const normDetectedClass = normalizeClassName(params.detectedClassName);
+
+  // 1. Exact (className + slotNumber) match for multi-class batches
+  if (normDetectedClass && params.detectedSlotNumber !== null) {
+    const exact = params.slots.find(
+      (s) =>
+        normalizeClassName(s.className) === normDetectedClass &&
+        s.slotNumber === params.detectedSlotNumber
+    );
+    if (exact) {
       return {
-        matchedSlotId: byNum.studentSlotId,
-        matchedSlotNumber: byNum.slotNumber,
+        matchedSlotId: exact.studentSlotId,
+        matchedClassName: exact.className ?? normDetectedClass,
+        matchedSlotNumber: exact.slotNumber,
+        matchedBy: "class_and_slot",
+      };
+    }
+  }
+
+  // 2. Unambiguous slotNumber match (single-class roster or unique number)
+  if (params.detectedSlotNumber !== null) {
+    const sameNumber = params.slots.filter((s) => s.slotNumber === params.detectedSlotNumber);
+    if (sameNumber.length === 1) {
+      return {
+        matchedSlotId: sameNumber[0].studentSlotId,
+        matchedClassName: sameNumber[0].className ?? null,
+        matchedSlotNumber: sameNumber[0].slotNumber,
         matchedBy: "slot_number",
       };
     }
   }
 
-  // Fallback: local-only real-name substring match inside browser memory
+  // 3. Local-only real-name match inside browser memory (disambiguated by className when available)
   const normalizedHeader = params.extractedHeaderText.replace(/\s+/g, "");
   if (normalizedHeader && params.rosterMap) {
-    for (const slot of params.slots) {
+    const prioritizedSlots = normDetectedClass
+      ? [
+          ...params.slots.filter((s) => normalizeClassName(s.className) === normDetectedClass),
+          ...params.slots.filter((s) => normalizeClassName(s.className) !== normDetectedClass),
+        ]
+      : params.slots;
+
+    for (const slot of prioritizedSlots) {
       const name = params.rosterMap[slot.studentSlotId]?.name?.trim();
       if (name && name.length >= 2 && normalizedHeader.includes(name)) {
         return {
           matchedSlotId: slot.studentSlotId,
+          matchedClassName: slot.className ?? null,
           matchedSlotNumber: slot.slotNumber,
           matchedBy: "local_name",
         };
@@ -358,14 +400,12 @@ export function resolveHeaderMatchLocally(params: {
 
   return {
     matchedSlotId: null,
+    matchedClassName: null,
     matchedSlotNumber: null,
     matchedBy: "unmatched",
   };
 }
 
-/**
- * Also supports direct image file uploads (JPG/PNG) in addition to batch PDFs.
- */
 export async function processImageFilesLocally(params: {
   files: File[];
   slots: StudentSlot[];
@@ -416,6 +456,7 @@ export async function processImageFilesLocally(params: {
             ? {
                 raw: rawQr,
                 assessmentId: decodedQr?.assessmentId,
+                className: decodedQr?.className,
                 slotNumber: decodedQr?.slotNumber,
                 pageIndex: decodedQr?.pageIndex,
               }

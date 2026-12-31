@@ -22,7 +22,11 @@ import type {
   Submission,
   TeacherMemo,
 } from "@/types/domain";
-import { formatAnonymousLabel, resolveDisplayName } from "@/lib/crypto/rosterVault";
+import {
+  formatAnonymousLabel,
+  getUniqueClassesFromSlots,
+  resolveDisplayName,
+} from "@/lib/crypto/rosterVault";
 import {
   NEIS_MAX_BYTES,
   normalizeToNominalEnding,
@@ -67,6 +71,7 @@ export default function StepFeedbackRecords({
         : "middle_coaching";
 
   const [activeTab, setActiveTab] = useState<"records" | "feedback">("records");
+  const [classFilter, setClassFilter] = useState<string>("all");
   const [tone, setTone] = useState<FeedbackTone>(defaultTone);
   const [category, setCategory] = useState<RecordCategory>(
     classroom.schoolLevel === "elementary" ? "elementary_subject" : "subject_setuk"
@@ -81,8 +86,30 @@ export default function StepFeedbackRecords({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const uniqueClasses = useMemo(
+    () => getUniqueClassesFromSlots(classroom.studentSlots),
+    [classroom.studentSlots]
+  );
+
   const gradedSubmissions = submissions.filter((s) => s.grading);
-  const feedbackReadySubmissions = submissions.filter((s) => s.feedback);
+  const visibleSubmissions = useMemo(
+    () =>
+      classFilter === "all"
+        ? submissions
+        : submissions.filter((s) => s.className === classFilter),
+    [submissions, classFilter]
+  );
+  const visibleRecordDrafts = useMemo(
+    () =>
+      classFilter === "all"
+        ? recordDrafts
+        : recordDrafts.filter((d) => {
+            const slot = classroom.studentSlots.find((s) => s.studentSlotId === d.studentSlotId);
+            return (d.className ?? slot?.className) === classFilter;
+          }),
+    [recordDrafts, classFilter, classroom.studentSlots]
+  );
+  const feedbackReadySubmissions = visibleSubmissions.filter((s) => s.feedback);
 
   // Determine effective selected assessments (auto-includes any newly created assessment if none checked)
   const activeSelectedIds = useMemo(() => {
@@ -131,7 +158,7 @@ export default function StepFeedbackRecords({
             schoolLevel: classroom.schoolLevel,
             subject: classroom.subject,
             tone,
-            anonymousLabel: formatAnonymousLabel(sub.slotNumber),
+            anonymousLabel: formatAnonymousLabel(sub.slotNumber, sub.className),
             promptQuestion: assessment.promptQuestion,
             rubric: assessment.rubric,
             grading: {
@@ -198,6 +225,7 @@ export default function StepFeedbackRecords({
   async function generateSingleRecordForSlot(
     studentSlotId: string,
     slotNumber: number,
+    className: string | undefined,
     avoidPhrases: string[]
   ): Promise<StudentRecordDraft | null> {
     const assessmentsSummary: Array<{
@@ -243,7 +271,7 @@ export default function StepFeedbackRecords({
         schoolLevel: classroom.schoolLevel,
         subject: classroom.subject,
         category,
-        anonymousLabel: formatAnonymousLabel(slotNumber),
+        anonymousLabel: formatAnonymousLabel(slotNumber, className),
         maxBytes,
         assessmentsSummary,
         teacherMemos: studentMemos,
@@ -257,6 +285,7 @@ export default function StepFeedbackRecords({
       id: `rec_${classroom.id}_${studentSlotId}`,
       classroomId: classroom.id,
       studentSlotId,
+      ...(className ? { className } : {}),
       slotNumber,
       category,
       sourceAssessmentIds: usedAssessmentIds,
@@ -284,6 +313,7 @@ export default function StepFeedbackRecords({
         const draft = await generateSingleRecordForSlot(
           slot.studentSlotId,
           slot.slotNumber,
+          slot.className,
           usedOpenings.slice(-3)
         );
         if (draft) {
@@ -311,6 +341,7 @@ export default function StepFeedbackRecords({
       const regenerated = await generateSingleRecordForSlot(
         slot.studentSlotId,
         slot.slotNumber,
+        slot.className,
         otherOpenings
       );
       if (regenerated) {
@@ -345,6 +376,7 @@ export default function StepFeedbackRecords({
    */
   function handleExportCsv() {
     const header = [
+      "반",
       "번호",
       "이름",
       ...assessments.map((a) => `${a.title}(점수)`),
@@ -352,7 +384,12 @@ export default function StepFeedbackRecords({
       "학생부 초안",
       "현재 평가 피드백",
     ];
-    const rows = classroom.studentSlots.map((slot) => {
+    const targetSlots =
+      classFilter === "all"
+        ? classroom.studentSlots
+        : classroom.studentSlots.filter((s) => s.className === classFilter);
+
+    const rows = targetSlots.map((slot) => {
       const sub = submissions.find((s) => s.studentSlotId === slot.studentSlotId);
       const draft = recordDrafts.find((d) => d.studentSlotId === slot.studentSlotId);
       const name = rosterMap?.[slot.studentSlotId]?.name ?? slot.anonymousLabel;
@@ -366,6 +403,7 @@ export default function StepFeedbackRecords({
       });
 
       return [
+        slot.className ?? classroom.className,
         String(slot.slotNumber),
         name,
         ...assessmentScoreCols,
@@ -382,7 +420,8 @@ export default function StepFeedbackRecords({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${classroom.grade}_${classroom.className}_${classroom.subject}_누적채점및학생부.csv`;
+    const clsSuffix = classFilter === "all" ? classroom.className : classFilter;
+    a.download = `${classroom.grade}_${clsSuffix}_${classroom.subject}_누적채점및학생부.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -431,6 +470,40 @@ export default function StepFeedbackRecords({
           로컬 실명 결합 엑셀(CSV) 다운로드
         </button>
       </div>
+
+      {/* Multi-class filter bar when 2+ classes are present */}
+      {uniqueClasses.length >= 2 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs">
+          <span className="font-bold text-slate-600">반별 보기/출력 필터:</span>
+          <button
+            type="button"
+            aria-pressed={classFilter === "all"}
+            onClick={() => setClassFilter("all")}
+            className={`rounded-full px-3 py-1 font-semibold transition ${
+              classFilter === "all"
+                ? "bg-slate-900 text-white"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            전체 ({uniqueClasses.length}개 반)
+          </button>
+          {uniqueClasses.map((cls) => (
+            <button
+              key={cls}
+              type="button"
+              aria-pressed={classFilter === cls}
+              onClick={() => setClassFilter(cls)}
+              className={`rounded-full px-3 py-1 font-semibold transition ${
+                classFilter === cls
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              {cls}
+            </button>
+          ))}
+        </div>
+      )}
 
       {statusMsg && (
         <p role="status" aria-live="polite" className="rounded-xl bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-800">
@@ -543,14 +616,14 @@ export default function StepFeedbackRecords({
           <SimilarityMatrix
             classroom={classroom}
             rosterMap={rosterMap}
-            recordDrafts={recordDrafts}
+            recordDrafts={visibleRecordDrafts}
             busy={busy}
             onRegenerateDistinct={handleRegenerateDistinct}
           />
 
           {/* Individual NEIS Draft Cards */}
           <div className="space-y-4">
-            {recordDrafts.map((draft) => {
+            {visibleRecordDrafts.map((draft) => {
               const slot = classroom.studentSlots.find(
                 (s) => s.studentSlotId === draft.studentSlotId
               );
@@ -733,19 +806,24 @@ export default function StepFeedbackRecords({
               <button
                 type="button"
                 disabled={printingPdf || feedbackReadySubmissions.length === 0}
-                onClick={() => void handleDownloadFeedbackPdf(feedbackReadySubmissions, "학급전체")}
+                onClick={() =>
+                  void handleDownloadFeedbackPdf(
+                    feedbackReadySubmissions,
+                    classFilter === "all" ? "전체" : classFilter
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Printer className="h-4 w-4" aria-hidden="true" />
                 {printingPdf
                   ? "PDF 생성 중..."
-                  : `학급 전체 피드백 카드 PDF (${feedbackReadySubmissions.length}명)`}
+                  : `${classFilter === "all" ? "전체" : classFilter} 피드백 카드 PDF (${feedbackReadySubmissions.length}명)`}
               </button>
             </div>
           </section>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {submissions.map((sub) => {
+            {visibleSubmissions.map((sub) => {
               if (!sub.feedback) return null;
               const slot = classroom.studentSlots.find((s) => s.studentSlotId === sub.studentSlotId);
               const displayName = slot ? resolveDisplayName(slot, rosterMap) : sub.studentSlotId;

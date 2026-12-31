@@ -62,14 +62,14 @@ export function createDemoWorkspace(): {
   memos: TeacherMemo[];
 } {
   const sampleRosterText = [
-    "1\t김민준",
-    "2\t이서연",
-    "3\t박도윤",
-    "4\t최지우",
-    "5\t정하준",
+    "3반\t1\t김민준",
+    "3반\t2\t이서연",
+    "3반\t3\t박도윤",
+    "3반\t4\t최지우",
+    "3반\t5\t정하준",
   ].join("\n");
 
-  const { slots, rosterMap } = parseRosterInput(sampleRosterText);
+  const { slots, rosterMap } = parseRosterInput(sampleRosterText, { defaultClassName: "3반" });
 
   const classroom: Classroom = {
     id: "cls_2026_1_mid2_soc",
@@ -247,6 +247,7 @@ export function createDemoWorkspace(): {
       assessmentId: assessment2.id,
       classroomId: classroom.id,
       studentSlotId: slot.studentSlotId,
+      className: slot.className,
       slotNumber: slot.slotNumber,
       isCalibrationSample: idx < 3,
       splitVerified: true,
@@ -286,14 +287,14 @@ export function createDemoWorkspace(): {
   const memos: TeacherMemo[] = [
     {
       id: "memo_1",
-      studentSlotId: "STU_01",
+      studentSlotId: slots[0]?.studentSlotId ?? "C03_STU_01",
       content: "모둠 토의에서 급식실 텀블러 캠페인 사례를 조사해 발표하며 적극적으로 의견을 조율함.",
       tags: ["모둠협력", "발표우수"],
       createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
     },
     {
       id: "memo_2",
-      studentSlotId: "STU_03",
+      studentSlotId: slots[2]?.studentSlotId ?? "C03_STU_03",
       content: "환경 관련 시사 기사를 스스로 스크랩해 와서 기업 포장재 규제 사례를 심화 탐구함.",
       tags: ["심화탐구", "자기주도"],
       createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),

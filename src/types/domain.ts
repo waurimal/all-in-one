@@ -15,9 +15,10 @@ export type RecordCategory =
   | "behavior_opinion";
 
 export interface StudentSlot {
-  studentSlotId: string; // e.g., "STU_01"
-  slotNumber: number; // 1..60
-  anonymousLabel: string; // e.g., "학생_01"
+  studentSlotId: string; // e.g., "C03_STU_01" (class-aware) or legacy "STU_01"
+  className?: string; // e.g., "3반" (supports multi-class rosters in one workspace)
+  slotNumber: number; // 1..60 (attendance number within the class)
+  anonymousLabel: string; // e.g., "3반_학생_01" or legacy "학생_01"
   active: boolean;
 }
 
@@ -26,6 +27,7 @@ export interface StudentSlot {
  */
 export interface RosterPlaintextMap {
   [studentSlotId: string]: {
+    className?: string;
     slotNumber: number;
     name: string;
   };
@@ -103,9 +105,10 @@ export interface MaskRegion {
 }
 
 export interface HeaderDetectionInfo {
+  detectedClassName?: string | null;
   detectedSlotNumber: number | null;
   extractedHeaderText: string;
-  matchedBy: "slot_number" | "local_name" | "unmatched";
+  matchedBy: "class_and_slot" | "slot_number" | "local_name" | "unmatched";
   confidence: "high" | "medium" | "low";
   reason: string;
 }
@@ -120,13 +123,15 @@ export interface ScannedPage {
   maskedDataUrl: string;
   detectedQr?: {
     assessmentId?: string;
+    className?: string;
     slotNumber?: number;
     pageIndex?: number;
     raw: string;
   };
   /** Optional header-crop AI recognition result for non-QR sheets */
   headerDetection?: HeaderDetectionInfo;
-  /** Internal demo-only hint for synthetic shuffled sample PDFs (ignored when real Gemini is active) */
+  /** Internal demo-only hints for synthetic shuffled sample PDFs (ignored when real Gemini is active) */
+  demoHintClassName?: string;
   demoHintSlotNumber?: number;
   assignedSlotId: string | null;
   pageOrderForStudent: number;
@@ -167,6 +172,7 @@ export interface Submission {
   assessmentId: string;
   classroomId: string;
   studentSlotId: string;
+  className?: string;
   slotNumber: number;
   isCalibrationSample: boolean;
   splitVerified: boolean;
@@ -211,6 +217,7 @@ export interface StudentRecordDraft {
   id: string;
   classroomId: string;
   studentSlotId: string;
+  className?: string;
   slotNumber: number;
   category: RecordCategory;
   sourceAssessmentIds: string[];

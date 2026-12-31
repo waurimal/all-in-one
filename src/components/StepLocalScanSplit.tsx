@@ -24,7 +24,11 @@ import type {
   SplitMode,
   Submission,
 } from "@/types/domain";
-import { resolveDisplayName } from "@/lib/crypto/rosterVault";
+import {
+  compareClassNames,
+  getUniqueClassesFromSlots,
+  resolveDisplayName,
+} from "@/lib/crypto/rosterVault";
 import {
   applySplitAssignment,
   cropMaskRegionDataUrl,
@@ -145,6 +149,7 @@ export default function StepLocalScanSplit({
         splitMode: nextSplitMode,
         pagesPerStudent: 1,
         maskRegion,
+        demoHintClassNames: bundle.pageHintClassNames,
         demoHintSlotNumbers: bundle.pageHintSlotNumbers,
         onProgress: (cur, total) => {
           setProgressText(`샘플 스캔 PDF 로컬 처리 중: ${cur} / ${total}쪽`);
@@ -204,7 +209,8 @@ export default function StepLocalScanSplit({
     setDetectingHeaders(true);
     setErrorMsg(null);
 
-    const validSlotNumbers = classroom.studentSlots.map((s) => s.slotNumber);
+    const validSlotNumbers = Array.from(new Set(classroom.studentSlots.map((s) => s.slotNumber)));
+    const validClassNames = getUniqueClassesFromSlots(classroom.studentSlots);
     let working = [...scannedPages];
     let matchedCount = 0;
 
@@ -212,7 +218,7 @@ export default function StepLocalScanSplit({
       for (let i = 0; i < working.length; i += 1) {
         const page = working[i];
         setProgressText(
-          `상단 학번·이름 크롭 영역 AI 보조 인식 중: ${i + 1} / ${working.length}쪽 (명렬표 미전송)`
+          `상단 반·학번 크롭 영역 AI 보조 인식 중: ${i + 1} / ${working.length}쪽 (명렬표 미전송)`
         );
 
         const cropImageDataUrl = await cropMaskRegionDataUrl(page);
@@ -222,6 +228,8 @@ export default function StepLocalScanSplit({
           body: JSON.stringify({
             cropImageDataUrl,
             validSlotNumbers,
+            validClassNames: validClassNames.length > 0 ? validClassNames : undefined,
+            demoHintClassName: page.demoHintClassName,
             demoHintSlotNumber: page.demoHintSlotNumber,
           }),
         });
@@ -231,6 +239,7 @@ export default function StepLocalScanSplit({
         }
 
         const det = data.detection as {
+          detectedClassName?: string | null;
           detectedSlotNumber: number | null;
           extractedHeaderText: string;
           confidence: "high" | "medium" | "low";
@@ -238,6 +247,7 @@ export default function StepLocalScanSplit({
         };
 
         const resolved = resolveHeaderMatchLocally({
+          detectedClassName: det.detectedClassName,
           detectedSlotNumber: det.detectedSlotNumber,
           extractedHeaderText: det.extractedHeaderText,
           slots: classroom.studentSlots,
@@ -252,6 +262,7 @@ export default function StepLocalScanSplit({
                 ...p,
                 assignedSlotId: resolved.matchedSlotId ?? p.assignedSlotId,
                 headerDetection: {
+                  detectedClassName: resolved.matchedClassName ?? det.detectedClassName ?? null,
                   detectedSlotNumber: resolved.matchedSlotNumber ?? det.detectedSlotNumber,
                   extractedHeaderText: det.extractedHeaderText,
                   matchedBy: resolved.matchedBy,
@@ -275,15 +286,20 @@ export default function StepLocalScanSplit({
   }
 
   function handleSortByAssignedSlot() {
-    const slotOrder = new Map(classroom.studentSlots.map((s) => [s.studentSlotId, s.slotNumber]));
+    const slotMap = new Map(classroom.studentSlots.map((s) => [s.studentSlotId, s]));
     const sorted = [...scannedPages].sort((a, b) => {
-      const na = a.assignedSlotId ? (slotOrder.get(a.assignedSlotId) ?? 999) : 999;
-      const nb = b.assignedSlotId ? (slotOrder.get(b.assignedSlotId) ?? 999) : 999;
-      if (na !== nb) return na - nb;
+      const sa = a.assignedSlotId ? slotMap.get(a.assignedSlotId) : undefined;
+      const sb = b.assignedSlotId ? slotMap.get(b.assignedSlotId) : undefined;
+      if (!sa && !sb) return a.pageNumberInPdf - b.pageNumberInPdf;
+      if (!sa) return 1;
+      if (!sb) return -1;
+      const clsCmp = compareClassNames(sa.className, sb.className);
+      if (clsCmp !== 0) return clsCmp;
+      if (sa.slotNumber !== sb.slotNumber) return sa.slotNumber - sb.slotNumber;
       return a.pageNumberInPdf - b.pageNumberInPdf;
     });
     onUpdateScannedPages(sorted);
-    setProgressText("배정된 학생 번호순으로 페이지 목록을 정렬했습니다.");
+    setProgressText("배정된 반·번호순으로 페이지 목록을 정렬했습니다.");
   }
 
   async function handleRotatePage(pageId: string) {
@@ -326,6 +342,7 @@ export default function StepLocalScanSplit({
         assessmentId: assessment.id,
         classroomId: classroom.id,
         studentSlotId: slot.studentSlotId,
+        className: slot.className,
         slotNumber: slot.slotNumber,
         // Pre-select first 3 students as calibration samples
         isCalibrationSample: index < 3,
@@ -644,11 +661,11 @@ export default function StepLocalScanSplit({
                     <span className="font-bold text-slate-700">PDF {page.pageNumberInPdf}쪽</span>
                     {page.detectedQr?.slotNumber ? (
                       <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800">
-                        QR #{page.detectedQr.slotNumber}
+                        QR {page.detectedQr.className ? `${page.detectedQr.className} ` : ""}#{page.detectedQr.slotNumber}
                       </span>
                     ) : page.headerDetection && page.headerDetection.matchedBy !== "unmatched" ? (
                       <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-semibold text-indigo-800">
-                        크롭 #{page.headerDetection.detectedSlotNumber}
+                        크롭 {page.headerDetection.detectedClassName ? `${page.headerDetection.detectedClassName} ` : ""}#{page.headerDetection.detectedSlotNumber}
                       </span>
                     ) : (
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">

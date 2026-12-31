@@ -51,7 +51,8 @@ export default function SimilarityMatrix({
     if (!slot) return slotId;
     if (short) {
       const name = rosterMap?.[slotId]?.name;
-      return name ? `${slot.slotNumber}.${name}` : `${slot.slotNumber}번`;
+      const clsPrefix = slot.className ? `${slot.className.replace(/반$/, "")}-` : "";
+      return name ? `${clsPrefix}${slot.slotNumber}.${name}` : `${clsPrefix}${slot.slotNumber}번`;
     }
     return resolveDisplayName(slot, rosterMap);
   };
