@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenCheck,
   Check,
@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Download,
   FileText,
+  Loader2,
   Plus,
   Search,
   Sparkles,
@@ -22,7 +23,6 @@ import type {
   SchoolLevel,
 } from "@/types/domain";
 import {
-  CURRICULUM_STANDARDS_2022,
   getSubjectsForLevel,
   searchCurriculumStandardsSmart,
   type CurriculumStandard,
@@ -60,48 +60,132 @@ export default function StepRubricBuilder({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // 2022 Revised Curriculum DB search state
+  // 2022 Revised Curriculum Full DB (4,450+ standards via /api/curriculum/search) state
   const [stdBrowserOpen, setStdBrowserOpen] = useState(true);
   const [stdLevelFilter, setStdLevelFilter] = useState<SchoolLevel | "all">(classroom.schoolLevel);
   const [stdSubjectFilter, setStdSubjectFilter] = useState<string>("all");
   const [stdQuery, setStdQuery] = useState("");
+  const [stdLimit, setStdLimit] = useState(30);
   const [lastSearchedQuery, setLastSearchedQuery] = useState<string | null>(null);
   const [appliedStdCode, setAppliedStdCode] = useState<string | null>(null);
 
-  const availableSubjects = useMemo(() => {
-    return getSubjectsForLevel(stdLevelFilter === "all" ? undefined : stdLevelFilter);
+  const [matchedStandards, setMatchedStandards] = useState<CurriculumStandard[]>([]);
+  const [totalMatchedCount, setTotalMatchedCount] = useState<number>(0);
+  const [catalogTotal, setCatalogTotal] = useState<number>(4450);
+  const [levelCounts, setLevelCounts] = useState<{
+    elementary: number;
+    middle: number;
+    high: number;
+  }>({ elementary: 621, middle: 715, high: 3114 });
+  const [catalogSubjects, setCatalogSubjects] = useState<string[]>([]);
+  const [expandedScope, setExpandedScope] = useState<"exact" | "all_subjects" | "all_levels">(
+    "exact"
+  );
+  const [searchingStandards, setSearchingStandards] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  const quickSubjects = useMemo(() => {
+    const presetList = getSubjectsForLevel(stdLevelFilter === "all" ? undefined : stdLevelFilter);
+    return stdLevelFilter === "high" ? presetList.slice(0, 14) : presetList;
   }, [stdLevelFilter]);
+
+  const fetchCurriculumStandards = useCallback(
+    async (params: {
+      query: string;
+      level: SchoolLevel | "all";
+      subject: string;
+      limit: number;
+    }) => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      setSearchingStandards(true);
+
+      try {
+        const sp = new URLSearchParams({
+          q: params.query,
+          level: params.level,
+          subject: params.subject,
+          limit: String(params.limit),
+        });
+        const res = await fetch(`/api/curriculum/search?${sp.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("성취기준 검색 API 오류");
+        const data = (await res.json()) as {
+          items: CurriculumStandard[];
+          totalMatched: number;
+          catalogTotal: number;
+          levelCounts: { elementary: number; middle: number; high: number };
+          subjects: string[];
+          expandedScope: "exact" | "all_subjects" | "all_levels";
+        };
+        setMatchedStandards(data.items);
+        setTotalMatchedCount(data.totalMatched);
+        setCatalogTotal(data.catalogTotal);
+        if (data.levelCounts) setLevelCounts(data.levelCounts);
+        if (Array.isArray(data.subjects)) setCatalogSubjects(data.subjects);
+        setExpandedScope(data.expandedScope);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        // Graceful offline fallback using bundled featured subset
+        const fallback = searchCurriculumStandardsSmart({
+          query: params.query,
+          schoolLevel: params.level,
+          subject: params.subject,
+          limit: params.limit,
+        });
+        setMatchedStandards(fallback.items);
+        setTotalMatchedCount(fallback.items.length);
+        setExpandedScope(fallback.expandedScope);
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearchingStandards(false);
+        }
+      }
+    },
+    []
+  );
 
   // Sync 2022 curriculum browser filters automatically when classroom schoolLevel/subject
   // OR active assessment changes (e.g. clicking "+ 새 수행평가 추가")
   useEffect(() => {
     setStdLevelFilter(classroom.schoolLevel);
-    const levelSubjects = getSubjectsForLevel(classroom.schoolLevel);
-    if (levelSubjects.includes(classroom.subject)) {
-      setStdSubjectFilter(classroom.subject);
-    } else {
-      setStdSubjectFilter("all");
-    }
+    setStdSubjectFilter(classroom.subject || "all");
     setStdBrowserOpen(true);
     setStdQuery("");
+    setStdLimit(30);
     setLastSearchedQuery(null);
     setAppliedStdCode(null);
   }, [classroom.schoolLevel, classroom.subject, assessment.id]);
 
+  // Debounced live fetch across full 4,450-standard 2022 catalog
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchCurriculumStandards({
+        query: stdQuery,
+        level: stdLevelFilter,
+        subject: stdSubjectFilter,
+        limit: stdLimit,
+      });
+    }, stdQuery.trim() ? 180 : 0);
+
+    return () => clearTimeout(timer);
+  }, [stdQuery, stdLevelFilter, stdSubjectFilter, stdLimit, fetchCurriculumStandards]);
+
   function handleSearchStandardsSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmed = stdQuery.trim();
     setStdBrowserOpen(true);
-    setLastSearchedQuery(stdQuery.trim() || null);
-  }
-
-  const { items: matchedStandards, expandedScope } = useMemo(() => {
-    return searchCurriculumStandardsSmart({
-      query: stdQuery,
-      schoolLevel: stdLevelFilter,
+    setStdLimit(30);
+    setLastSearchedQuery(trimmed || null);
+    void fetchCurriculumStandards({
+      query: trimmed,
+      level: stdLevelFilter,
       subject: stdSubjectFilter,
       limit: 30,
     });
-  }, [stdQuery, stdLevelFilter, stdSubjectFilter]);
+  }
 
   function handleApplyStandard(std: CurriculumStandard, includePrompt: boolean) {
     onUpdateAssessment({
@@ -266,11 +350,12 @@ export default function StepRubricBuilder({
             <BookOpenCheck className="h-5 w-5 text-indigo-600" aria-hidden="true" />
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                2022 개정 교육과정 성취기준 내장 검색 (총 {CURRICULUM_STANDARDS_2022.length}종 · 현재{" "}
-                {matchedStandards.length}건 표시)
+                2022 개정 교육과정 성취기준 전체 검색 (총 {catalogTotal.toLocaleString()}종 · 초등{" "}
+                {levelCounts.elementary} · 중등 {levelCounts.middle} · 고등{" "}
+                {levelCounts.high.toLocaleString()})
               </h2>
               <p className="text-xs text-slate-500">
-                코드·과목·약어(예: 통사, 확통, 사문, 피타고라스, 인공지능)로 검색하면 띄어쓰기 없이도 찾아 성취기준과 예시 문항을 원클릭 적용합니다.
+                교육부 2022 개정 초·중·고 전 교과 성취기준에서 어떤 단어·코드(예: 의사소통, 분수의 나눗셈, 광합성, 헌법, 시조, 자석)든 바로 검색해 원클릭 적용하세요.
               </p>
             </div>
           </div>
@@ -314,16 +399,21 @@ export default function StepRubricBuilder({
                     setStdQuery(e.target.value);
                     if (!e.target.value.trim()) setLastSearchedQuery(null);
                   }}
-                  placeholder="성취기준 코드, 교과/약어, 키워드 검색 (예: 의사소통, 환경, 이차함수, 확통, AI)..."
+                  placeholder="2022 개정 성취기준 모든 단어·코드 검색 (예: 의사소통, 분수의 나눗셈, 광합성, 삼국시대, 헌법, 자석)..."
                   className="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-2 pl-9 pr-3 text-xs focus:bg-white"
                 />
               </div>
 
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-indigo-700"
+                disabled={searchingStandards}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-70"
               >
-                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                {searchingStandards ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 검색
               </button>
 
@@ -332,6 +422,7 @@ export default function StepRubricBuilder({
                   type="button"
                   onClick={() => {
                     setStdQuery("");
+                    setStdLimit(30);
                     setLastSearchedQuery(null);
                     setStdLevelFilter("all");
                     setStdSubjectFilter("all");
@@ -351,6 +442,7 @@ export default function StepRubricBuilder({
                     onClick={() => {
                       setStdLevelFilter(lv);
                       setStdSubjectFilter("all");
+                      setStdLimit(30);
                     }}
                     className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                       stdLevelFilter === lv
@@ -364,39 +456,47 @@ export default function StepRubricBuilder({
               </div>
             </form>
 
-            {/* Quick competency/topic keyword chips */}
+            {/* Quick competency/topic keyword chips + live total matched badge */}
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-semibold text-slate-500">빠른 키워드:</span>
-              {["의사소통", "문제해결", "환경", "인공지능", "토론", "통계", "협력"].map((kw) => (
-                <button
-                  key={kw}
-                  type="button"
-                  onClick={() => {
-                    setStdQuery(kw);
-                    setLastSearchedQuery(kw);
-                  }}
-                  className={`rounded-full border px-2.5 py-0.5 font-semibold transition ${
-                    stdQuery === kw
-                      ? "border-indigo-500 bg-indigo-100 text-indigo-900"
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-indigo-50 hover:text-indigo-800"
-                  }`}
-                >
-                  #{kw}
-                </button>
-              ))}
-              {lastSearchedQuery && (
-                <span role="status" aria-live="polite" className="ml-auto font-semibold text-indigo-700">
-                  &ldquo;{lastSearchedQuery}&rdquo; 검색 결과 {matchedStandards.length}건
-                </span>
+              <span className="font-semibold text-slate-500">빠른 검색:</span>
+              {["의사소통", "분수의 나눗셈", "광합성", "헌법", "인공지능", "확률", "자석", "토론"].map(
+                (kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => {
+                      setStdQuery(kw);
+                      setStdLimit(30);
+                      setLastSearchedQuery(kw);
+                    }}
+                    className={`rounded-full border px-2.5 py-0.5 font-semibold transition ${
+                      stdQuery === kw
+                        ? "border-indigo-500 bg-indigo-100 text-indigo-900"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-indigo-50 hover:text-indigo-800"
+                    }`}
+                  >
+                    #{kw}
+                  </button>
+                )
               )}
+              <span role="status" aria-live="polite" className="ml-auto font-semibold text-indigo-700">
+                {searchingStandards
+                  ? "전체 DB 검색 중..."
+                  : lastSearchedQuery
+                    ? `"${lastSearchedQuery}" 총 ${totalMatchedCount.toLocaleString()}건 검색됨 (${matchedStandards.length}건 표시)`
+                    : `현재 조건 총 ${totalMatchedCount.toLocaleString()}건 (${matchedStandards.length}건 표시)`}
+              </span>
             </div>
 
-            {/* Subject filter chips */}
+            {/* Subject filter chips + full elective subject picker */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 aria-pressed={stdSubjectFilter === "all"}
-                onClick={() => setStdSubjectFilter("all")}
+                onClick={() => {
+                  setStdSubjectFilter("all");
+                  setStdLimit(30);
+                }}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                   stdSubjectFilter === "all"
                     ? "bg-slate-900 text-white"
@@ -405,12 +505,15 @@ export default function StepRubricBuilder({
               >
                 전체 교과
               </button>
-              {availableSubjects.map((subj) => (
+              {quickSubjects.map((subj) => (
                 <button
                   key={subj}
                   type="button"
                   aria-pressed={stdSubjectFilter === subj}
-                  onClick={() => setStdSubjectFilter(subj)}
+                  onClick={() => {
+                    setStdSubjectFilter(subj);
+                    setStdLimit(30);
+                  }}
                   className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                     stdSubjectFilter === subj
                       ? "bg-blue-600 text-white"
@@ -420,6 +523,31 @@ export default function StepRubricBuilder({
                   {subj}
                 </button>
               ))}
+              {catalogSubjects.length > quickSubjects.length && (
+                <div className="ml-auto flex items-center gap-1">
+                  <label htmlFor="std-all-subjects-select" className="visually-hidden">
+                    전체 과목 필터
+                  </label>
+                  <select
+                    id="std-all-subjects-select"
+                    value={catalogSubjects.includes(stdSubjectFilter) ? stdSubjectFilter : "all"}
+                    onChange={(e) => {
+                      setStdSubjectFilter(e.target.value);
+                      setStdLimit(30);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                  >
+                    <option value="all">
+                      세부 과목 전체 선택 ({catalogSubjects.length}개)...
+                    </option>
+                    {catalogSubjects.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* Inline apply feedback & automatic search scope expansion notice */}
@@ -437,8 +565,8 @@ export default function StepRubricBuilder({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs text-indigo-900">
                 <span>
                   {expandedScope === "all_subjects"
-                    ? `선택된 과목('${stdSubjectFilter}')에 일치 항목이 없어 '${LEVEL_LABELS[stdLevelFilter]} 전체 교과'로 자동 확장해 ${matchedStandards.length}건을 찾았습니다.`
-                    : `현재 필터에 일치 항목이 없어 '전체 학교급·전체 교과'로 자동 확장해 ${matchedStandards.length}건을 찾았습니다.`}
+                    ? `선택된 과목('${stdSubjectFilter}')에 일치 항목이 없어 '${LEVEL_LABELS[stdLevelFilter]} 전체 교과'로 자동 확장해 총 ${totalMatchedCount.toLocaleString()}건을 찾았습니다.`
+                    : `현재 필터에 일치 항목이 없어 '전체 학교급·전체 교과'로 자동 확장해 총 ${totalMatchedCount.toLocaleString()}건을 찾았습니다.`}
                 </span>
                 <button
                   type="button"
@@ -455,14 +583,15 @@ export default function StepRubricBuilder({
 
             {/* Matching results */}
             {matchedStandards.length > 0 ? (
-              <ul className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
-                {matchedStandards.map((std) => {
-                  const isCurrent = assessment.achievementStandardCode === std.code;
-                  const justApplied = appliedStdCode === std.code;
-                  return (
-                    <li
-                      key={std.code}
-                      className={`flex flex-col justify-between rounded-xl border p-3 text-xs transition ${
+              <div className="space-y-2.5">
+                <ul className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+                  {matchedStandards.map((std) => {
+                    const isCurrent = assessment.achievementStandardCode === std.code;
+                    const justApplied = appliedStdCode === std.code;
+                    return (
+                      <li
+                        key={`${std.schoolLevel}_${std.code}`}
+                        className={`flex flex-col justify-between rounded-xl border p-3 text-xs transition ${
                         isCurrent
                           ? "border-indigo-400 bg-indigo-50/60"
                           : "border-slate-200 bg-slate-50/40 hover:bg-white"
@@ -507,7 +636,20 @@ export default function StepRubricBuilder({
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+                {totalMatchedCount > matchedStandards.length && stdLimit < 100 && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      disabled={searchingStandards}
+                      onClick={() => setStdLimit((prev) => Math.min(100, prev + 30))}
+                      className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      검색 결과 더 보기 ({matchedStandards.length} / {totalMatchedCount.toLocaleString()}건)
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <p className="rounded-xl bg-slate-50 py-5 text-center text-xs text-slate-500">
                 검색 조건에 맞는 2022 개정 성취기준이 없습니다. 학교급 필터를 &ldquo;전체 학교급&rdquo;으로 변경하거나 다른 키워드로 검색해 보세요.
