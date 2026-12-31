@@ -479,12 +479,29 @@ export default function StepRubricBuilder({
                   </button>
                 )
               )}
-              <span role="status" aria-live="polite" className="ml-auto font-semibold text-indigo-700">
-                {searchingStandards
-                  ? "전체 DB 검색 중..."
-                  : lastSearchedQuery
-                    ? `"${lastSearchedQuery}" 총 ${totalMatchedCount.toLocaleString()}건 검색됨 (${matchedStandards.length}건 표시)`
-                    : `현재 조건 총 ${totalMatchedCount.toLocaleString()}건 (${matchedStandards.length}건 표시)`}
+              <span role="status" aria-live="polite" className="ml-auto flex items-center gap-2 font-semibold text-indigo-700">
+                <span>
+                  {searchingStandards
+                    ? "전체 DB 검색 중..."
+                    : lastSearchedQuery
+                      ? `"${lastSearchedQuery}" 총 ${totalMatchedCount.toLocaleString()}건 검색됨 (${matchedStandards.length}건 표시)`
+                      : `현재 조건 총 ${totalMatchedCount.toLocaleString()}건 (${matchedStandards.length}건 표시)`}
+                </span>
+                {!searchingStandards &&
+                  stdQuery.trim().length > 0 &&
+                  stdSubjectFilter !== "all" &&
+                  expandedScope === "exact" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStdSubjectFilter("all");
+                        setStdLimit(30);
+                      }}
+                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      {LEVEL_LABELS[stdLevelFilter]} 전체 교과에서 보기
+                    </button>
+                  )}
               </span>
             </div>
 
