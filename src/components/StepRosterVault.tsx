@@ -1,7 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { Lock, Plus, ShieldCheck, StickyNote, Trash2, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Download,
+  FileSpreadsheet,
+  Lock,
+  Plus,
+  ShieldCheck,
+  StickyNote,
+  Trash2,
+  Upload,
+  Users,
+} from "lucide-react";
 import type {
   Classroom,
   RosterPlaintextMap,
@@ -13,6 +23,17 @@ import {
   pseudonymizeText,
   resolveDisplayName,
 } from "@/lib/crypto/rosterVault";
+import {
+  CUSTOM_SUBJECT_VALUE,
+  getGradesForSchoolLevel,
+  isPresetSubject,
+  resolveDefaultsOnSchoolLevelChange,
+  SCHOOL_LEVEL_PRESETS,
+} from "@/lib/curriculum/schoolOptions";
+import {
+  createSampleRosterTemplateBytes,
+  parseRosterFileLocally,
+} from "@/lib/roster/rosterFileParser";
 import { QUICK_MEMO_TAGS } from "./QuickMemoSheet";
 
 interface StepRosterVaultProps {
@@ -27,6 +48,8 @@ interface StepRosterVaultProps {
   onNext: () => void;
 }
 
+const CLASS_NAME_SUGGESTIONS = Array.from({ length: 15 }, (_, i) => `${i + 1}반`);
+
 export default function StepRosterVault({
   classroom,
   rosterMap,
@@ -38,11 +61,15 @@ export default function StepRosterVault({
   onOpenQuickMemo,
   onNext,
 }: StepRosterVaultProps) {
-  const initialPaste = classroom.studentSlots
-    .map((s) => `${s.slotNumber}\t${rosterMap?.[s.studentSlotId]?.name ?? ""}`)
-    .join("\n");
+  const formattedFromState = useMemo(
+    () =>
+      classroom.studentSlots
+        .map((s) => `${s.slotNumber}\t${rosterMap?.[s.studentSlotId]?.name ?? ""}`)
+        .join("\n"),
+    [classroom.studentSlots, rosterMap]
+  );
 
-  const [rosterInput, setRosterInput] = useState(initialPaste);
+  const [rosterInput, setRosterInput] = useState(formattedFromState);
   const [selectedSlotId, setSelectedSlotId] = useState(
     classroom.studentSlots[0]?.studentSlotId ?? "STU_01"
   );
@@ -50,12 +77,111 @@ export default function StepRosterVault({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [memoText, setMemoText] = useState("");
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [customSubjectMode, setCustomSubjectMode] = useState(
+    () => !isPresetSubject(classroom.schoolLevel, classroom.subject)
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync textarea when roster changes externally (reset demo, vault unlock, file upload)
+  useEffect(() => {
+    setRosterInput(formattedFromState);
+  }, [formattedFromState]);
+
+  // Keep custom subject toggle aligned when classroom changes externally
+  useEffect(() => {
+    if (isPresetSubject(classroom.schoolLevel, classroom.subject)) {
+      setCustomSubjectMode(false);
+    }
+  }, [classroom.schoolLevel, classroom.subject]);
+
+  const activePreset = SCHOOL_LEVEL_PRESETS[classroom.schoolLevel];
+  const gradeOptions = useMemo(() => {
+    const base = getGradesForSchoolLevel(classroom.schoolLevel);
+    return base.includes(classroom.grade) ? base : [classroom.grade, ...base];
+  }, [classroom.schoolLevel, classroom.grade]);
+
+  function handleChangeSchoolLevel(nextLevel: SchoolLevel) {
+    const { grade, subject } = resolveDefaultsOnSchoolLevelChange(
+      nextLevel,
+      classroom.grade,
+      classroom.subject
+    );
+    setCustomSubjectMode(false);
+    onUpdateClassroom({
+      ...classroom,
+      schoolLevel: nextLevel,
+      grade,
+      subject,
+    });
+  }
+
+  function handleSubjectSelectChange(val: string) {
+    if (val === CUSTOM_SUBJECT_VALUE) {
+      setCustomSubjectMode(true);
+      return;
+    }
+    setCustomSubjectMode(false);
+    onUpdateClassroom({ ...classroom, subject: val });
+  }
+
+  async function handleRosterFile(file: File | null | undefined) {
+    if (!file) return;
+    setUploadingFile(true);
+    setUploadError(null);
+    setFeedbackMsg(null);
+
+    try {
+      const result = await parseRosterFileLocally(file);
+      setRosterInput(result.previewText);
+      onUpdateClassroom({ ...classroom, studentSlots: result.slots }, result.rosterMap);
+      if (result.slots[0]) {
+        setSelectedSlotId(result.slots[0].studentSlotId);
+      }
+      setFeedbackMsg(
+        `'${file.name}' (${result.detectedFormat})에서 ${result.slots.length}명 인식 및 익명 부호화 완료 · ${result.detectedColumnsSummary} (파일은 서버로 전송되지 않습니다.)`
+      );
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : "명렬표 파일을 읽는 중 오류가 발생했습니다."
+      );
+    } finally {
+      setUploadingFile(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleDownloadSampleTemplate() {
+    const sampleNames = classroom.studentSlots.slice(0, 5).map((slot) => ({
+      slotNumber: slot.slotNumber,
+      name: rosterMap?.[slot.studentSlotId]?.name ?? `학생${slot.slotNumber}`,
+    }));
+    const bytes = await createSampleRosterTemplateBytes({
+      grade: classroom.grade,
+      className: classroom.className,
+      sampleNames,
+    });
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${classroom.grade}_${classroom.className}_명렬표_예시양식.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   function handleApplyRoster(e: React.FormEvent) {
     e.preventDefault();
+    setUploadError(null);
     const { slots, rosterMap: parsedMap } = parseRosterInput(rosterInput);
     if (slots.length === 0) {
-      setFeedbackMsg("유효한 학생 명렬표를 1명 이상 입력해 주세요.");
+      setUploadError("유효한 학생 명렬표를 1명 이상 입력해 주세요.");
       return;
     }
     onUpdateClassroom({ ...classroom, studentSlots: slots }, parsedMap);
@@ -105,10 +231,28 @@ export default function StepRosterVault({
       : memos.filter((m) => m.studentSlotId === memoFilterSlot);
 
   const schoolLevels: Array<{ value: SchoolLevel; label: string; desc: string }> = [
-    { value: "elementary", label: "초등학교", desc: "과정중심·서술형 교과발달" },
-    { value: "middle", label: "중학교", desc: "성취평가제·과목별 세특" },
-    { value: "high", label: "고등학교", desc: "심화 서·논술·입시 세특" },
+    {
+      value: "elementary",
+      label: SCHOOL_LEVEL_PRESETS.elementary.label,
+      desc: SCHOOL_LEVEL_PRESETS.elementary.description,
+    },
+    {
+      value: "middle",
+      label: SCHOOL_LEVEL_PRESETS.middle.label,
+      desc: SCHOOL_LEVEL_PRESETS.middle.description,
+    },
+    {
+      value: "high",
+      label: SCHOOL_LEVEL_PRESETS.high.label,
+      desc: SCHOOL_LEVEL_PRESETS.high.description,
+    },
   ];
+
+  const subjectSelectValue = customSubjectMode
+    ? CUSTOM_SUBJECT_VALUE
+    : isPresetSubject(classroom.schoolLevel, classroom.subject)
+      ? classroom.subject
+      : CUSTOM_SUBJECT_VALUE;
 
   return (
     <div className="space-y-6">
@@ -140,7 +284,7 @@ export default function StepRosterVault({
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Classroom meta & roster paste */}
+        {/* Left: Classroom meta (auto-cascading dropdowns) & Excel/NEIS roster file upload + paste */}
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
             <Users className="h-5 w-5 text-blue-600" aria-hidden="true" />
@@ -148,14 +292,16 @@ export default function StepRosterVault({
           </h2>
 
           <fieldset>
-            <legend className="text-xs font-semibold text-slate-600">대상 학교급</legend>
+            <legend className="text-xs font-semibold text-slate-600">
+              대상 학교급 (선택 시 학년·과목 풀다운 자동 연동)
+            </legend>
             <div className="mt-2 grid grid-cols-3 gap-2">
               {schoolLevels.map((lv) => (
                 <label
                   key={lv.value}
                   className={`cursor-pointer rounded-xl border p-2.5 text-center transition ${
                     classroom.schoolLevel === lv.value
-                      ? "border-blue-600 bg-blue-50/70 text-blue-900"
+                      ? "border-blue-600 bg-blue-50/70 text-blue-900 shadow-2xs"
                       : "border-slate-200 hover:bg-slate-50"
                   }`}
                 >
@@ -164,9 +310,7 @@ export default function StepRosterVault({
                     name="schoolLevel"
                     value={lv.value}
                     checked={classroom.schoolLevel === lv.value}
-                    onChange={() =>
-                      onUpdateClassroom({ ...classroom, schoolLevel: lv.value })
-                    }
+                    onChange={() => handleChangeSchoolLevel(lv.value)}
                     className="visually-hidden"
                   />
                   <span className="block text-sm font-bold">{lv.label}</span>
@@ -176,19 +320,26 @@ export default function StepRosterVault({
             </div>
           </fieldset>
 
+          {/* Auto-cascading Grade & Subject dropdowns */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="cls-grade" className="block text-xs font-semibold text-slate-600">
-                학년
+                학년 ({activePreset.label})
               </label>
-              <input
+              <select
                 id="cls-grade"
-                type="text"
                 value={classroom.grade}
                 onChange={(e) => onUpdateClassroom({ ...classroom, grade: e.target.value })}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+              >
+                {gradeOptions.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
             </div>
+
             <div>
               <label htmlFor="cls-name" className="block text-xs font-semibold text-slate-600">
                 반
@@ -196,32 +347,143 @@ export default function StepRosterVault({
               <input
                 id="cls-name"
                 type="text"
+                list="class-name-presets"
                 value={classroom.className}
                 onChange={(e) => onUpdateClassroom({ ...classroom, className: e.target.value })}
+                placeholder="예: 3반"
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
+              <datalist id="class-name-presets">
+                {CLASS_NAME_SUGGESTIONS.map((cls) => (
+                  <option key={cls} value={cls} />
+                ))}
+              </datalist>
             </div>
+
             <div>
               <label htmlFor="cls-subject" className="block text-xs font-semibold text-slate-600">
-                과목
+                과목 (2022 개정)
+              </label>
+              <select
+                id="cls-subject"
+                value={subjectSelectValue}
+                onChange={(e) => handleSubjectSelectChange(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+              >
+                {activePreset.subjectGroups.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.subjects.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value={CUSTOM_SUBJECT_VALUE}>직접 입력...</option>
+              </select>
+            </div>
+          </div>
+
+          {subjectSelectValue === CUSTOM_SUBJECT_VALUE && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+              <label
+                htmlFor="cls-subject-custom"
+                className="block text-xs font-semibold text-blue-900"
+              >
+                직접 입력 과목명 (선택 과목·학교자율시간 등)
               </label>
               <input
-                id="cls-subject"
+                id="cls-subject-custom"
                 type="text"
                 value={classroom.subject}
                 onChange={(e) => onUpdateClassroom({ ...classroom, subject: e.target.value })}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                placeholder="예: 인공지능 기초, 생태와 환경, 학교자율시간"
+                className="mt-1.5 w-full rounded-xl border border-blue-300 bg-white px-3 py-2 text-sm"
               />
             </div>
+          )}
+
+          {/* Excel / NEIS Roster File Upload Dropzone (100% browser-local) */}
+          <div className="space-y-3 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                엑셀 / 나이스(NEIS) 명렬표 파일 올리기 (로컬 처리)
+              </span>
+              <button
+                type="button"
+                onClick={handleDownloadSampleTemplate}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                예시 엑셀 양식(.xlsx)
+              </button>
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(true);
+              }}
+              onDragLeave={() => setIsDraggingFile(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(false);
+                void handleRosterFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-4 text-center transition ${
+                isDraggingFile
+                  ? "border-emerald-500 bg-emerald-50/70"
+                  : "border-slate-300 bg-slate-50/60 hover:border-blue-400 hover:bg-blue-50/30"
+              }`}
+            >
+              <Upload className="h-6 w-6 text-emerald-600" aria-hidden="true" />
+              <p className="mt-1.5 text-xs font-bold text-slate-800">
+                나이스(NEIS) 또는 엑셀 명렬표 파일을 끌어놓거나 선택하세요
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                지원 형식: <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>(UTF-8/EUC-KR 자동 인식), <code>.txt</code> · <strong>브라우저 내부에서만 해석(서버 미전송)</strong>
+              </p>
+              <div className="mt-2.5">
+                <input
+                  ref={fileInputRef}
+                  id="roster-file-upload"
+                  type="file"
+                  accept=".xlsx,.xls,.ods,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain"
+                  disabled={uploadingFile}
+                  onChange={(e) => void handleRosterFile(e.target.files?.[0])}
+                  className="visually-hidden"
+                />
+                <label
+                  htmlFor="roster-file-upload"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  {uploadingFile ? "파일 분석 중..." : "엑셀/CSV 명렬표 파일 선택"}
+                </label>
+              </div>
+            </div>
+
+            {uploadError && (
+              <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+                {uploadError}
+              </p>
+            )}
+            {feedbackMsg && (
+              <p role="status" aria-live="polite" className="rounded-xl bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+                {feedbackMsg}
+              </p>
+            )}
           </div>
 
           <form onSubmit={handleApplyRoster} className="space-y-2.5 border-t border-slate-100 pt-4">
             <label htmlFor="roster-paste" className="block text-xs font-semibold text-slate-700">
-              엑셀/나이스 명렬표 붙여넣기 (형식: <code className="rounded bg-slate-100 px-1">번호[탭]이름</code> 또는 한 줄에 한 명)
+              또는 직접 붙여넣기 / 업로드 결과 편집 (형식:{" "}
+              <code className="rounded bg-slate-100 px-1">번호[탭]이름</code> 또는 한 줄에 한 명)
             </label>
             <textarea
               id="roster-paste"
-              rows={6}
+              rows={5}
               value={rosterInput}
               onChange={(e) => setRosterInput(e.target.value)}
               placeholder={"1\t김민준\n2\t이서연\n3\t박도윤"}
@@ -234,11 +496,9 @@ export default function StepRosterVault({
               >
                 명렬표 익명 부호화 적용 ({classroom.studentSlots.length}명)
               </button>
-              {feedbackMsg && (
-                <span role="status" aria-live="polite" className="text-xs font-medium text-emerald-700">
-                  {feedbackMsg}
-                </span>
-              )}
+              <span className="text-[11px] text-slate-400">
+                최대 60명 · 학번(예: 20301)도 출석번호로 자동 변환
+              </span>
             </div>
           </form>
         </section>
@@ -250,7 +510,7 @@ export default function StepRosterVault({
             <p className="mt-0.5 text-xs text-slate-500">
               서버와 AI에는 우측 익명 부호만 전송됩니다.
             </p>
-            <div className="mt-3 max-h-44 overflow-y-auto rounded-xl border border-slate-200">
+            <div className="mt-3 max-h-52 overflow-y-auto rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs">
                 <caption className="visually-hidden">학생 실명과 익명 부호 매핑 표</caption>
                 <thead className="sticky top-0 bg-slate-50 text-slate-500">

@@ -55,7 +55,8 @@
    - 한 학급 내 여러 수행평가를 추가·전환·누적 저장(IndexedDB v1→v2 무중단 자동 마이그레이션)
    - 학생부 생성 시 체크박스로 다중 수행평가를 묶어 성장 중심 세특/교과발달 초안 종합 생성(누적 CSV 포함)
    - 어느 단계에서나 열 수 있는 모바일 친화 수시 관찰 메모 시트(원탭 학생 칩, `#태그`, Web Speech 음성 입력, 실명 자동 익명화, `safe-area` 하단 FAB)
-5. **UI/UX·수식 렌더링·유사도 매트릭스·QR PDF 개선 (`src/lib/math/latexToHtml.ts`, `src/components/MathText.tsx`, `src/components/SimilarityMatrix.tsx`, `src/components/StepCalibrationGrade.tsx`, `src/lib/pdf/qrSheetGenerator.ts`)**
+5. **UI/UX·수식 렌더링·유사도 매트릭스·QR PDF·명렬표 입력 개선 (`src/lib/math/latexToHtml.ts`, `src/components/MathText.tsx`, `src/components/SimilarityMatrix.tsx`, `src/components/StepCalibrationGrade.tsx`, `src/lib/pdf/qrSheetGenerator.ts`, `src/lib/curriculum/schoolOptions.ts`, `src/lib/roster/rosterFileParser.ts`)**
+   - 학급 정보 & 명렬표: 대상 학교급 선택 시 **학년(초1~6/중1~3/고1~3)·2022 개정 과목 풀다운 자동 연동**(직접 입력 포함) 및 **엑셀/나이스(`.xlsx`, `.xls`, `.csv` UTF-8/EUC-KR, `.txt`) 드래그 앤 드롭 파일 업로드**·예시 `.xlsx` 양식 다운로드(100% 브라우저 로컬 처리)
    - QR 답안지 PDF: 성취기준 자동 줄바꿈, 채점 기준표 요약 인쇄 토글, 공용 빈 답안지 출력, 4코너 스캔 정렬 마커
    - Split View 고속 채점: 경량 XSS-safe **LaTeX→네이티브 MathML 수식 렌더링**, 확장 단축키(`J`/`K`, `[`/`]`, `0-9`, `Enter`, `Z`, `?`), 학급 평균/최고·최저/확정률 통계 바
    - 학생부 스튜디오: **학급 내 표현 유사도 히트맵 매트릭스**, 공통 표현 나란히 비교 패널, 1클릭 **어미 자동 보정(`~했습니다.` → `~함.`)**
@@ -64,9 +65,9 @@
 
 ## 3. 검증 현황
 
-- `npm test` (Vitest): **16/16 통과** (`standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
+- `npm test` (Vitest): **23/23 통과** (`schoolOptions.test.ts`, `rosterFileParser.test.ts`, `standards2022.test.ts`, `latexToHtml.test.ts`, `engine.test.ts`, `rosterVault.test.ts`, `headerMatch.test.ts`)
 - `npm run typecheck` (`tsc --noEmit`): **오류 0건**
-- `npm run build` (`next build`): **성공** (전체 10개 경로 빌드 완료, `/api/ai/detect-header` 포함)
+- `npm run build` (`next build`): **성공** (전체 10개 경로 빌드 완료, `xlsx` 온디맨드 동적 청크 분리)
 
 ---
 

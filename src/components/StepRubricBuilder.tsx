@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BookOpenCheck,
   Check,
@@ -70,6 +70,17 @@ export default function StepRubricBuilder({
   const availableSubjects = useMemo(() => {
     return getSubjectsForLevel(stdLevelFilter === "all" ? undefined : stdLevelFilter);
   }, [stdLevelFilter]);
+
+  // Sync 2022 curriculum browser filters automatically when classroom schoolLevel or subject changes
+  useEffect(() => {
+    setStdLevelFilter(classroom.schoolLevel);
+    const levelSubjects = getSubjectsForLevel(classroom.schoolLevel);
+    if (levelSubjects.includes(classroom.subject)) {
+      setStdSubjectFilter(classroom.subject);
+    } else {
+      setStdSubjectFilter("all");
+    }
+  }, [classroom.schoolLevel, classroom.subject]);
 
   const matchedStandards = useMemo(() => {
     return searchCurriculumStandards({
